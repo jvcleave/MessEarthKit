@@ -9,6 +9,15 @@
         "revision" : "57b0c3bf0fe5c6fdba2180725128035471027093",
         "version" : "0.1.0"
       }
+    },
+    {
+      "identity" : "messusdzarchivekit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/jvcleave/MessUSDZArchiveKit.git",
+      "state" : {
+        "revision" : "e2a77017046da1beeb04722c981133af033e399f",
+        "version" : "0.1.0"
+      }
     }
   ],
   "version" : 3

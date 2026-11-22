@@ -1,6 +1,7 @@
 import Foundation
 import ImageIO
 @testable import MessEarthKit
+import MessUSDZArchiveKit
 import ModelIO
 import simd
 import Testing
@@ -14,6 +15,28 @@ import Testing
         try EarthStaticGLBUSDZConverter.write(input, name: "Oversized", destination: destination)
     }
     #expect(!FileManager.default.fileExists(atPath: destination.path))
+}
+
+@Test func staticConversionWritesReadableAlignedUSDZ() throws
+{
+    let parent = try preparationParent()
+    defer { try? FileManager.default.removeItem(at: parent) }
+    var source = try #require(precheckFixtureResources(flatNormals: false)["/v1/3dtiles/block.glb"])
+    // The capture fixture uses nearest sampling. Use the static converter's
+    // supported linear profile while keeping the authored geometry and materials.
+    for key in ["minFilter", "magFilter"]
+    {
+        let keyPattern = Data("\"\(key)\":9728".utf8)
+        let range = try #require(source.range(of: keyPattern))
+        source.replaceSubrange(range, with: Data("\"\(key)\":9729".utf8))
+    }
+    let destination = parent.appendingPathComponent("Static.usdz")
+    let result = try EarthStaticGLBUSDZConverter.write(source, name: "Static", destination: destination)
+    let archive = try EarthUSDZArchiveReader(destination, maximumBytes: 1024 * 1024)
+    #expect(result.triangleCount > 0)
+    #expect(archive.members["scene.usda"]?.localOffset == 0)
+    let geometry = try archive.data("model1.usdc", maximumBytes: 1024 * 1024)
+    #expect(geometry.starts(with: "PXR-USDC".utf8))
 }
 
 @Test func usdzStoresBinaryGeometryIdentityAndPublishesWithoutChangingSources() async throws
@@ -415,7 +438,7 @@ private func usdzTextureBytes(_ url: URL) throws -> Data
     await #expect(throws: CancellationError.self) { try await cancelled.value }
     let archive = try EarthUSDZArchiveReader(original.fileURL, maximumBytes: 1024 * 1024)
     let corrupt = parent.appendingPathComponent("changed-appearance.usdz")
-    let writer = try EarthUSDZArchive(fileURL: corrupt)
+    var members: [USDZArchiveWriter.Member] = []
     let ordered = ["scene.usda"] + archive.members.keys.filter { $0 != "scene.usda" }.sorted()
     for (ordinal, name) in ordered.enumerated()
     {
@@ -428,9 +451,9 @@ private func usdzTextureBytes(_ url: URL) throws -> Data
         }
         let file = parent.appendingPathComponent("member\(ordinal)")
         try data.write(to: file)
-        try writer.append(file, name: name)
+        members.append(.init(name: name, fileURL: file))
     }
-    _ = try writer.finish()
+    try USDZArchiveWriter.write(members, to: corrupt)
     // CRCs/package layout are valid. The changed graph itself must fail.
     await #expect(throws: EarthImportError.self) { try await EarthUSDZExportReader().read(fileURL: corrupt) }
     #expect(try Data(contentsOf: original.fileURL) == bytes)

@@ -1,4 +1,5 @@
 import Foundation
+import MessUSDZArchiveKit
 
 public struct EarthUSDZExportPlan: Sendable
 {
@@ -139,7 +140,7 @@ public actor EarthUSDZExporter
     {
         do
         {
-            guard let text = try EarthUSDZArchive.rootText(fileURL) else { return nil }
+            guard let text = try EarthUSDZArchiveReader.rootText(fileURL) else { return nil }
             let marker = "string messEarthKitExport = \""
             guard let start = text.range(of: marker), let end = text[start.upperBound...].firstIndex(of: "\"") else { return nil }
             guard let data = Data(base64Encoded: String(text[start.upperBound ..< end])), data.count <= 1024 * 1024 else { throw EarthUSDZExportError.sourceChanged }
@@ -258,17 +259,18 @@ public actor EarthUSDZExporter
             { try text.write(" def Xform \"Model\(selected.id)\" (\n  prepend references = @model\(selected.id).usda@\n )\n {\n }\n") }
             try text.write("}\n"); try text.finish()
             let packed = staging.appendingPathComponent("delivery.usdz")
-            let archive = try EarthUSDZArchive(fileURL: packed)
-            try archive.append(root, name: root.lastPathComponent)
-            for payload in payloads { try archive.append(payload.url, name: payload.name) }
-            for name in textures.keys.sorted() { try archive.append(textures[name]!, name: name) }
-            let bytes = try archive.finish()
+            let members = [USDZArchiveWriter.Member(name: root.lastPathComponent, fileURL: root)]
+                + payloads.map { .init(name: $0.name, fileURL: $0.url) }
+                + textures.sorted { $0.key < $1.key }.map { .init(name: $0.key, fileURL: $0.value) }
+            let bytes = try USDZArchiveWriter.write(members, to: packed)
             try Task.checkCancellation()
             try FileManager.default.linkItem(at: packed, to: fileURL)
             return EarthUSDZExportResult(fileURL: fileURL, byteCount: bytes, sourceVertexCount: sourceVertices, sourceTriangleCount: sourceTriangles, vertexCount: vertices, triangleCount: triangles, textureCount: textures.count, maximumErrorMeters: error, optimization: plan.optimization)
         }
         catch is CancellationError { throw CancellationError() }
         catch let error as EarthUSDZExportError { throw error }
+        catch USDZArchiveWriter.Failure.sourceChanged { throw EarthUSDZExportError.sourceChanged }
+        catch let error as USDZArchiveWriter.Failure { throw EarthUSDZExportError.requirements([error.localizedDescription]) }
         catch { throw EarthUSDZExportError.storage }
     }
 }

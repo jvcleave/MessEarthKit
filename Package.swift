@@ -11,11 +11,12 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/jvcleave/MessGLBKit.git", exact: "0.1.0"),
+        .package(url: "https://github.com/jvcleave/MessUSDZArchiveKit.git", exact: "0.1.0"),
     ],
     targets: [
         .target(name: "EarthMeshOptimizer", exclude: ["vendor/LICENSE.md"], publicHeadersPath: "include"),
-        .target(name: "MessEarthKit", dependencies: [.product(name: "MessGLBKit", package: "MessGLBKit"), "EarthMeshOptimizer"], resources: [.copy("Resources/ThirdPartyNotices")], linkerSettings: [.linkedLibrary("sqlite3")]),
-        .testTarget(name: "MessEarthKitTests", dependencies: ["MessEarthKit"], resources: [.copy("Fixtures")]),
+        .target(name: "MessEarthKit", dependencies: [.product(name: "MessGLBKit", package: "MessGLBKit"), .product(name: "MessUSDZArchiveKit", package: "MessUSDZArchiveKit"), "EarthMeshOptimizer"], resources: [.copy("Resources/ThirdPartyNotices")], linkerSettings: [.linkedLibrary("sqlite3")]),
+        .testTarget(name: "MessEarthKitTests", dependencies: ["MessEarthKit", .product(name: "MessUSDZArchiveKit", package: "MessUSDZArchiveKit")], resources: [.copy("Fixtures")]),
         // Compile actual app storage/workflow/renderer sources for headless verification,
         // without exposing app types from the public SDK or launching its UI.
         .testTarget(

@@ -1,4 +1,5 @@
 import Foundation
+import MessUSDZArchiveKit
 import simd
 
 /// Identity and geometry inventory of the archive just published.
@@ -190,10 +191,9 @@ public enum EarthStaticGLBUSDZConverter
             try writer.write("}\n")
             try writer.finish()
             let staged = work.appendingPathComponent("candidate.usdz")
-            let archive = try EarthUSDZArchive(fileURL: staged)
-            for layer in [root] + layers { try archive.append(layer, name: layer.lastPathComponent) }
-            for (name, image) in images.sorted(by: { $0.key < $1.key }) { try archive.append(image, name: name) }
-            _ = try archive.finish()
+            let members = ([root] + layers).map { USDZArchiveWriter.Member(name: $0.lastPathComponent, fileURL: $0) }
+                + images.sorted { $0.key < $1.key }.map { .init(name: $0.key, fileURL: $0.value) }
+            try USDZArchiveWriter.write(members, to: staged)
             try Task.checkCancellation()
             try FileManager.default.linkItem(at: staged, to: destination)
             return EarthStaticGLBConversion(surfaceCount: decoded.meshes.count, triangleCount: triangles, partitionCount: partitions.count, attributions: attributions)

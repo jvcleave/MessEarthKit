@@ -530,8 +530,9 @@ reordered; triangle corner correspondence remains intact.
 
 The package writes binary Crate `.usdc` geometry through public Model I/O,
 worker-confined native objects, standard `.usda` appearance/dependency layers and
-PNG/JPEG images. A streaming ZIP32 writer uses stored members, CRC verification
-and 64-byte payload alignment. There is no ZIP deflate, ZIP64, meshopt extension
+PNG/JPEG images. The [MessUSDZArchiveKit](https://github.com/jvcleave/MessUSDZArchiveKit)
+streaming ZIP32 writer uses stored members, CRC verification and 64-byte
+payload alignment. There is no ZIP deflate, ZIP64, meshopt extension
 or runtime meshoptimizer decoder. Archive bytes including directories must fit
 below 4 GiB and the archive supports at most 65,534 members. Binary geometry and
 optional offline reductions provide size savings, which depend on the source;

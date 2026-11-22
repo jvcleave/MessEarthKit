@@ -1,7 +1,7 @@
 import Foundation
 import zlib
 
-/// Reads the stored, aligned ZIP32 contract produced by EarthUSDZArchive.
+/// Reads the stored, aligned ZIP32 contract used by EarthKit exports.
 /// Members never become filesystem paths and no archive content is extracted.
 final class EarthUSDZArchiveReader
 {
@@ -9,6 +9,25 @@ final class EarthUSDZArchiveReader
     let members: [String: Member]
     let byteCount: Int
     private let input: FileHandle
+
+    static func rootText(_ fileURL: URL) throws -> String?
+    {
+        let input = try FileHandle(forReadingFrom: fileURL)
+        defer { try? input.close() }
+        guard let header = try input.read(upToCount: 30), header.count == 30,
+              header.withUnsafeBytes({ UInt32(littleEndian: $0.loadUnaligned(as: UInt32.self)) }) == 0x04034B50
+        else { throw EarthUSDZExportError.storage }
+        func u16(_ offset: Int) -> UInt16 { header.withUnsafeBytes { UInt16(littleEndian: $0.loadUnaligned(fromByteOffset: offset, as: UInt16.self)) } }
+        func u32(_ offset: Int) -> UInt32 { header.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: offset, as: UInt32.self)) } }
+        guard u16(6) == 0, u16(8) == 0, u32(18) == u32(22), u32(22) <= 8 * 1024 * 1024 else { return nil }
+        let name = try input.read(upToCount: Int(u16(26))) ?? Data()
+        guard String(data: name, encoding: .utf8)?.hasSuffix(".usda") == true else { return nil }
+        try input.seek(toOffset: UInt64(30 + Int(u16(26)) + Int(u16(28))))
+        let data = try input.read(upToCount: Int(u32(22))) ?? Data()
+        let checksum = data.withUnsafeBytes { crc32(0, $0.bindMemory(to: Bytef.self).baseAddress, uInt(data.count)) }
+        guard data.count == Int(u32(22)), UInt32(checksum) == u32(14) else { throw EarthUSDZExportError.storage }
+        return String(data: data, encoding: .utf8)
+    }
 
     init(_ url: URL, maximumBytes: Int) throws
     {
