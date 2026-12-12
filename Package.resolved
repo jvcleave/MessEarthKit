@@ -1,13 +1,13 @@
 {
-  "originHash" : "a4af8435a44bdae26eb62e993b50f64b6408fad76249205751a1c8553cbedf67",
+  "originHash" : "66800a4542a76bceb19ba8893b0a77d797be1ae61f7eb25ac30fdf485badfecf",
   "pins" : [
     {
       "identity" : "messglbkit",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/jvcleave/MessGLBKit.git",
       "state" : {
-        "revision" : "57b0c3bf0fe5c6fdba2180725128035471027093",
-        "version" : "0.1.0"
+        "revision" : "43e42babbea13eb25108255918e306b929b96f1d",
+        "version" : "0.2.0"
       }
     },
     {

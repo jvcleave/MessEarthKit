@@ -18,7 +18,7 @@ Commands and source paths below assume the repository root.
 ## Package use
 
 The package requires macOS 15.6+ and Swift 6.2+. It pins
-[MessGLBKit 0.1.0](https://github.com/jvcleave/MessGLBKit/tree/0.1.0), which
+[MessGLBKit 0.2.0](https://github.com/jvcleave/MessGLBKit/tree/0.2.0), which
 ships GLTFKit2 and Draco for macOS arm64 and x86_64. The package checkout
 includes the decoder binaries, licenses, and recovery sources. MessEarthKit
 builds the meshoptimizer subset in this repository for offline simplification.

@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/jvcleave/MessGLBKit.git",
       "state" : {
-        "revision" : "57b0c3bf0fe5c6fdba2180725128035471027093",
-        "version" : "0.1.0"
+        "revision" : "43e42babbea13eb25108255918e306b929b96f1d",
+        "version" : "0.2.0"
       }
     },
     {
