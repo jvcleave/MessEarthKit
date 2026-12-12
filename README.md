@@ -262,22 +262,22 @@ See [Google's IP and subnet restriction guidance](https://developers.google.com/
 
 ## SwiftPM
 
-The [1.0.0 release](https://github.com/jvcleave/MessEarthKit/releases/tag/1.0.0)
-requires **macOS 15.6+** and **Swift 6.2+**. It exposes the `MessEarthKit` library;
-your app supplies file access and rendering.
+The [1.1.0 release](https://github.com/jvcleave/MessEarthKit/releases/tag/1.1.0)
+requires **macOS 15.6+** and **Swift 6.2+**. It exposes the `MessEarthKit` library.
+Your app supplies file access and rendering.
 
 ### Add the package
 
 In Xcode, choose **File → Add Package Dependencies**, enter
 [`https://github.com/jvcleave/MessEarthKit.git`](https://github.com/jvcleave/MessEarthKit.git),
-choose **Up to Next Major Version** starting at **1.0.0**, and add the
+choose **Up to Next Major Version** starting at **1.1.0**, and add the
 **MessEarthKit** product to your app target.
 See Apple's [package dependency guide](https://developer.apple.com/documentation/xcode/adding-package-dependencies-to-your-app).
 
 For an existing `Package.swift`, add this entry to the package's `dependencies`:
 
 ```swift
-.package(url: "https://github.com/jvcleave/MessEarthKit.git", from: "1.0.0")
+.package(url: "https://github.com/jvcleave/MessEarthKit.git", from: "1.1.0")
 ```
 
 Add the library product to the consuming target's `dependencies`:
