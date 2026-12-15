@@ -4,10 +4,10 @@ import MessEarthKit
 /// Delivery choices share channel settings and keep optimization explicit.
 enum EarthExportFormat: String, Codable, CaseIterable, Identifiable, Sendable
 {
-    case glb = "GLB"
-    case optimizedGLB = "Optimized GLB"
     case usdz = "USDZ"
     case optimizedUSDZ = "Optimized USDZ"
+    case glb = "GLB"
+    case optimizedGLB = "Optimized GLB"
 
     var id: Self { self }
     var isGLB: Bool { self == .glb || self == .optimizedGLB }
@@ -33,6 +33,14 @@ struct EarthExportOptimizationSettings: Codable, Equatable, Sendable
     var triangleFraction = 0.5
     var maximumErrorMeters = 0.1
     var maximumTextureDimension: Int?
+
+    static func geometryErrorMeters(_ text: String, locale: Locale = .current) -> Double?
+    {
+        let number = text.replacingOccurrences(of: locale.decimalSeparator ?? ".", with: ".")
+        guard number.allSatisfy({ "0123456789.+-eE".contains($0) }),
+              let value = Double(number), value >= 0, Float(value).isFinite else { return nil }
+        return value
+    }
 
     func meshProfile() throws -> EarthMeshOptimizationProfile
     { try EarthMeshOptimizationProfile(triangleFraction: Float(triangleFraction), maximumErrorMeters: Float(maximumErrorMeters)) }

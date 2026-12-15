@@ -43,6 +43,7 @@ private func queueTestRequest(files: EarthAppFiles, store: EarthProjectStore) as
     let original = EarthExportQueue(files: files)
     try await waitForExportQueue { !original.isBusy }
     let controls = EarthProjectExportViewModel(service: firstService)
+    controls.setFormat(first.format, variantID: first.variantID)
     for field in EarthProjectExportField.allCases { controls.setOption(field, included: false, variantID: first.variantID) }
     controls.addToQueue(variantID: first.variantID, queue: original, saveEdits: {})
     try await waitForExportQueue { !original.isBusy && !controls.isBusy }
@@ -345,6 +346,13 @@ private actor ExportQueueGate
     let (source, service) = try await queueTestRequest(files: files, store: store)
     let controls = EarthProjectExportViewModel(service: service)
     let id = source.variantID
+    #expect(controls.format(for: id) == .usdz)
+    controls.setManualName("Riverfront.USDZ", for: id)
+    controls.setCityName("Preview.messearth", for: id)
+    #expect(controls.manualName(for: id) == "Riverfront")
+    #expect(controls.cityName(for: id) == "Preview")
+    controls.setCityName(nil, for: id)
+    #expect(controls.cityName(for: id) == nil && controls.manualName(for: id) == "Riverfront")
     for format in [EarthExportFormat.usdz, .optimizedUSDZ]
     {
         controls.setFormat(format, variantID: id)

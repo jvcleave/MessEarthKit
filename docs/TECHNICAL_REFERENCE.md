@@ -325,11 +325,11 @@ transitions for differences in surface shape and source tile coverage.
 
 ### Export a complete city from one capture
 
-In the macOS example, expand **Export & Saved Files → City Package (.messearth)**
+In the macOS example, expand **Export & Saved Files → City Package**
 for a downloaded variant. **Export City Package…** prepares missing models
 offline and writes a new directory in the selected folder. The inspector and
 Activity show progress and offer cancellation. The package name has its own
-per-variant override. **Auto** uses the configured filename fields except
+per-variant override and a fixed `.messearth` extension. The last successful package name appears only for that variant during the session. **Use Auto Name** uses the configured filename fields except
 channel tags and the optimization marker. GLB and USDZ options have no effect
 on the package. Folder exports stay outside the queue and model history.
 
@@ -1063,7 +1063,7 @@ include project, custom variant, coordinates to five decimal places, requested
 area in whole square meters and local date. Separators are underscore, hyphen
 or space. Channel tags start with `geom`, then include enabled `norm`, `vcol`,
 `uv`, `mat` and `tex` in that order. The format supplies the extension.
-A manual stem stays with that variant for the session until **Auto**.
+A manual stem stays with that variant for the session until **Use Auto Name**.
 Invalid names block submission. The complete filename is limited to 245 UTF-8
 bytes to leave room for the optional GLB companion suffix.
 
@@ -1083,7 +1083,7 @@ macOS Trash and removes its history entry. Missing files can also be removed
 from history. Both actions leave the variant's source and prepared models intact.
 See [storage lifetimes and failure handling](APP_STORAGE.md#source-preparation-and-export-lifetimes).
 
-The rename sheet's **Auto** action resolves the city at the export record's
+The rename sheet's **Use Auto Name** action resolves the city at the export record's
 immutable capture centre and fills an editable city/coordinate/area/detail filename.
 Area comes from that export's saved capture dimensions.
 Content tags come from the exported file's recorded options; older GLBs without

@@ -26,15 +26,19 @@ struct EarthProjectCaptureCard: View
             }
             if renaming
             {
-                TextField("Variant name", text: $name)
+                let validation = InspectorNameValidation.variant(name)
+                InspectorTextField("Variant name", text: $name, prompt: "Automatic", validation: validation)
+                {
+                    InspectorAutoNameButton { name = "" }.disabled(name.isEmpty)
+                }
+                .disabled(project.isBusy || !library.canStartWork)
                 HStack
                 {
-                    Button("Auto") { name = "" }
                     Button("Save")
                     {
                         project.renameVariant(variant.id, name: name)
                         renaming = false
-                    }.disabled(name.utf8.count > 256 || project.isBusy || !library.canStartWork)
+                    }.disabled(validation != nil || project.isBusy || !library.canStartWork)
                     Button("Cancel") { renaming = false }
                 }
             }

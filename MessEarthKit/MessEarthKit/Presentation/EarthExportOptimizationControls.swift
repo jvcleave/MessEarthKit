@@ -3,9 +3,25 @@ import SwiftUI
 /// Changes apply only to the new optimized delivery, never the captured source.
 struct EarthExportOptimizationControls: View
 {
+    @Binding var errorDraft: String?
     let settings: EarthExportOptimizationSettings
     var showsTextureOptions = true
     let setSettings: (EarthExportOptimizationSettings) -> Void
+
+    static func validation(_ draft: String?) -> String?
+    {
+        guard let draft, EarthExportOptimizationSettings.geometryErrorMeters(draft) == nil else { return nil }
+        return "Enter zero or a positive number in meters."
+    }
+
+    private func setError(_ text: String)
+    {
+        errorDraft = text
+        var value = settings
+        if let meters = EarthExportOptimizationSettings.geometryErrorMeters(text) { value.maximumErrorMeters = meters }
+        // Any edit invalidates a previously checked delivery plan.
+        setSettings(value)
+    }
 
     var body: some View
     {
@@ -17,12 +33,9 @@ struct EarthExportOptimizationControls: View
                 Slider(value: Binding(get: { settings.triangleFraction }, set: { var value = settings; value.triangleFraction = $0; setSettings(value) }), in: 0.05 ... 1, step: 0.05)
                 Text(settings.triangleFraction.formatted(.percent.precision(.fractionLength(0)))).monospacedDigit().frame(width: 45, alignment: .trailing)
             }
-            HStack
-            {
-                Text("Maximum geometry error (m)")
-                TextField("Meters", value: Binding(get: { settings.maximumErrorMeters }, set: { var value = settings; value.maximumErrorMeters = $0; setSettings(value) }), format: .number)
-                    .textFieldStyle(.roundedBorder).frame(width: 90)
-            }
+            InspectorNumericField(title: "Maximum geometry error",
+                                  text: Binding(get: { errorDraft ?? settings.maximumErrorMeters.formatted(.number.grouping(.never)) }, set: setError),
+                                  unit: "m", validation: Self.validation(errorDraft))
             if showsTextureOptions
             {
                 Picker("Maximum texture edge", selection: Binding(get: { settings.maximumTextureDimension }, set: { var value = settings; value.maximumTextureDimension = $0; setSettings(value) }))

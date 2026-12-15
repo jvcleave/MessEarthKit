@@ -136,10 +136,10 @@ struct EarthProjectPreviewView: View
                         Toggle("Automatic", isOn: Binding(get: { preview.usesAutomaticMemoryBudget }, set: preview.setUsesAutomaticMemoryBudget))
                         if !preview.usesAutomaticMemoryBudget
                         {
-                            TextField("Budget (GiB)", text: Binding(get: { preview.customMemoryBudgetGiB }, set: preview.setCustomMemoryBudgetGiB))
+                            InspectorNumericField(title: "Memory budget", text: Binding(get: { preview.customMemoryBudgetGiB }, set: preview.setCustomMemoryBudgetGiB),
+                                                  unit: "GiB", validation: preview.memoryBudgetError)
                                 .onSubmit { if canReload { preview.reload(collection) } }
                         }
-                        if let error = preview.memoryBudgetError { EarthErrorMessage(error) }
                         Button("Reload Preview") { preview.reload(collection) }.disabled(!canReload)
                         Text("Changes apply on the next load. Changing display or part reloads the scene and resets the camera.")
                             .font(.caption).foregroundStyle(.secondary)

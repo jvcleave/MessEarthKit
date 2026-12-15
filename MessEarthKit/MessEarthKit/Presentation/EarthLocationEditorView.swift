@@ -13,23 +13,25 @@ struct EarthLocationEditorView: View
         {
             if let draft = project.locationDraft, draft.original == nil
             {
-                TextField("Name", text: Binding(get: { project.locationDraft?.location.title ?? "" }, set: project.setLocationTitle))
-                    .focused($nameFocused)
-                    .onAppear { nameFocused = true }
-                HStack
+                InspectorTextField("Location name", text: Binding(get: { project.locationDraft?.location.title ?? "" }, set: project.setLocationTitle),
+                                   validation: project.namingError ?? InspectorNameValidation.required(draft.location.title), focus: $nameFocused)
                 {
+                    if project.resolvingName { ProgressView().controlSize(.small) }
                     EarthAutomaticNameMenu(area: location.area, names: project.nameSuggestions,
                                            refresh: project.restoreAutomaticLocationName, choose: project.chooseSuggestedName)
-                    Button("Use Coordinates", action: project.useCoordinates)
-                    if project.resolvingName { ProgressView().controlSize(.small) }
                 }
-                if let error = project.namingError { EarthErrorMessage(error) }
+                .onAppear { nameFocused = true }
             }
-            else { Text(location.displayTitle) }
+            else { LabeledContent("Location", value: location.displayTitle) }
             LabeledContent("Center", value: EarthLocationDraft.coordinates(location.area.center))
             Button("Use Map Center", action: project.useMapCenter).disabled(project.mapCenter == nil)
-            TextField("Width (m)", text: Binding(get: { project.displayedLocationArea?.widthMeters ?? "" }, set: project.setWidth))
-            TextField("Depth (m)", text: Binding(get: { project.displayedLocationArea?.heightMeters ?? "" }, set: project.setHeight))
+            if let area = project.displayedLocationArea
+            {
+                InspectorNumericField(title: "Width", text: Binding(get: { project.displayedLocationArea?.widthMeters ?? "" }, set: project.setWidth),
+                                      unit: "m", validation: dimensionError(area, width: true))
+                InspectorNumericField(title: "Depth", text: Binding(get: { project.displayedLocationArea?.heightMeters ?? "" }, set: project.setHeight),
+                                      unit: "m", validation: dimensionError(area, width: false))
+            }
             if let adjustment = project.areaAdjustment
             {
                 Text("Applying changes updates all \(adjustment.expectedVariants.count) pending variants. Earlier downloads are retained.")
@@ -55,5 +57,21 @@ struct EarthLocationEditorView: View
             }
         }
         .disabled(project.isBusy || !library.canStartWork)
+    }
+
+    private func dimensionError(_ area: EarthLocationArea, width: Bool) -> String?
+    {
+        var probe = area
+        if width { probe.heightMeters = "1" }
+        else { probe.widthMeters = "1" }
+        do
+        {
+            try probe.validate()
+            _ = try probe.request(detail: .standard)
+        }
+        catch { return "Enter a positive number in meters within 64 bytes." }
+        do { _ = try EarthMapAreaGeometry(area: probe) }
+        catch { return error.localizedDescription }
+        return nil
     }
 }

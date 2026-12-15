@@ -230,11 +230,12 @@ struct EarthSettingsView: View
             }
             Section("Google Maps Tile API")
             {
-                SecureField("API key", text: Binding(get: { viewModel.apiKey }, set: viewModel.setAPIKey))
+                InspectorTextField("API key", text: Binding(get: { viewModel.apiKey }, set: viewModel.setAPIKey),
+                                   secure: true, validation: viewModel.credentialError)
+                    .disabled(viewModel.isSavingKey)
                 Button(viewModel.isSavingKey ? "Saving Key…" : "Save Key in Keychain", action: viewModel.saveAPIKey)
                     .disabled(viewModel.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || viewModel.isSavingKey)
                 if !viewModel.credentialStatus.isEmpty { Text(viewModel.credentialStatus).foregroundStyle(.secondary) }
-                if let error = viewModel.credentialError { EarthErrorMessage(error) }
             }
             Section("Network & IP Restrictions")
             {

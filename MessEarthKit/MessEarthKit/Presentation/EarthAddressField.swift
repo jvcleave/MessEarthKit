@@ -12,11 +12,15 @@ struct EarthAddressField: View
     {
         VStack(alignment: .leading, spacing: 6)
         {
-            HStack
+            Group
             {
-                TextField("Search places or latitude, longitude", text: Binding(get: { project.searchAddress }, set: project.setAddress))
-                    .textFieldStyle(.roundedBorder)
-                    .focused($focused)
+                InspectorTextField("Search map", text: Binding(get: { project.searchAddress }, set: project.setAddress),
+                                   prompt: "Place or latitude, longitude", validation: project.addressValidation, focus: $focused)
+                    {
+                        Button("Search", action: submit)
+                            .buttonStyle(.link)
+                            .disabled(project.addressValidation != nil || project.searchAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
                     .focusedSceneValue(\.earthSearch, project.isBusy || !library.canStartWork ? nil : EarthMenuAction(perform: focusField))
                     .onSubmit { submit() }
                     .onKeyPress(.downArrow) { project.moveSearchHighlight(1) ? .handled : .ignored }
@@ -27,7 +31,6 @@ struct EarthAddressField: View
                         project.dismissSearch()
                         return .handled
                     }
-                Button("Search", action: submit).disabled(project.searchAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             if let message = project.searchMessage { Text(message).font(.callout) }
             ForEach(project.searchChoices.indices, id: \.self)

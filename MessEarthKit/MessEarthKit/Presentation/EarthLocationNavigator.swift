@@ -41,9 +41,7 @@ struct EarthLocationNavigator: View
     {
         VStack(spacing: 0)
         {
-            TextField("Filter Locations", text: $filter)
-                .textFieldStyle(.roundedBorder)
-                .focused($filtering)
+            InspectorTextField("Filter locations", text: $filter, prompt: "Location or variant", focus: $filtering)
                 .onChange(of: project.workspace.filterRequest, initial: true)
                 {
                     if project.workspace.filterRequest != 0

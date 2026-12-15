@@ -26,6 +26,17 @@ private func projectExportService(files: EarthAppFiles, store: EarthProjectStore
     try #require(!export.isBusy && !export.isLoadingHistory)
 }
 
+@Test func optimizedGeometryErrorRequiresACompleteMeasurement()
+{
+    let locale = Locale(identifier: "fr_FR")
+    #expect(EarthExportOptimizationSettings.geometryErrorMeters("0,25", locale: locale) == 0.25)
+    #expect(EarthExportOptimizationSettings.geometryErrorMeters("0") == 0)
+    for invalid in ["", "-1", "1xyz", "2 m", "nan", "1e100", "0.5.2"]
+    {
+        #expect(EarthExportOptimizationSettings.geometryErrorMeters(invalid) == nil)
+    }
+}
+
 @Test func projectExportCityPreparesOfflineAndKeepsPackagesOutsideProjectStorage() async throws
 {
     let root = try projectStoreTestRoot()
@@ -91,6 +102,7 @@ private enum ProjectExportChoice: CaseIterable, Sendable
     let original = try Data(contentsOf: #require(collection.rootSourceURL))
     let service = projectExportService(files: files, store: store, projectID: project.id)
     let export = EarthProjectExportViewModel(service: service)
+    export.setFormat(.glb, variantID: variantID)
     switch choice
     {
         case .full: break
@@ -116,7 +128,8 @@ private enum ProjectExportChoice: CaseIterable, Sendable
         case .minimal: options = .minimal
         case .custom: options = .init(includeNormals: false, includeVertexColors: false)
     }
-    #expect(export.options(for: otherID) == EarthGLBExportOptions(includeNormals: false))
+    #expect(export.format(for: otherID) == .usdz)
+    #expect(export.options(for: otherID) == EarthExportFormat.usdz.deliveryOptions(.init(includeNormals: false)))
     export.export(variantID: variantID, saveEdits: {}, onFinished: {})
     export.setOption(.vertexColors, included: !options.includeVertexColors, variantID: variantID)
     #expect(export.isLoading && export.options(for: variantID) == options)

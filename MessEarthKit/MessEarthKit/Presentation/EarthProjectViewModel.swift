@@ -173,6 +173,7 @@ final class EarthProjectViewModel: Identifiable
         guard !isBusy, searchAddress != value else { return }
         searchAddress = value
         searchResult = nil
+        guard addressValidation == nil else { dismissSearch(); return }
         pendingSearch = value
         savePendingEdits()
         requestChoices(submitting: false)
@@ -199,7 +200,7 @@ final class EarthProjectViewModel: Identifiable
     {
         dismissSearch()
         let address = searchAddress
-        guard address.trimmingCharacters(in: .whitespacesAndNewlines).count >= (submitting ? 1 : 3) else { return }
+        guard addressValidation == nil, address.trimmingCharacters(in: .whitespacesAndNewlines).count >= (submitting ? 1 : 3) else { return }
         suggestionTask = Task
         { [weak self, placeLookup] in
             do
@@ -223,10 +224,14 @@ final class EarthProjectViewModel: Identifiable
         }
     }
 
+    var titleValidation: String? { title.utf8.count > 512 ? "Keep the project name within 512 bytes." : nil }
+    var addressValidation: String? { searchAddress.utf8.count > 4096 ? "Keep the search within 4096 bytes." : nil }
+
     func setTitle(_ value: String)
     {
         guard !isBusy, title != value else { return }
         title = value
+        guard titleValidation == nil else { return }
         pendingTitle = value
         savePendingEdits()
     }
@@ -269,7 +274,7 @@ final class EarthProjectViewModel: Identifiable
 
     func setLocationTitle(_ value: String)
     {
-        guard locationDraft != nil, !isBusy else { return }
+        guard let locationDraft, locationDraft.location.title != value, !isBusy else { return }
         stopNaming()
         editLocation { $0.title = value }
     }

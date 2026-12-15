@@ -19,6 +19,8 @@ The most useful organizational change is giving one visible variant ownership of
 
 ## Reading order
 
+See the [Input fields and City Package migration](08-Input-Fields.md) for the current form design and expanded export scope.
+
 1. [Current-state audit](01-Current-State-Audit.md) traces the live routes, storage and workers and compares every proposal page with the checkout.
 2. [Proposed experience](02-Proposed-User-Experience.md) specifies the inspector, creation, editing, job recovery, narrow windows and keyboard use.
 3. [SwiftUI architecture](03-SwiftUI-Architecture.md) assigns state, asynchronous ownership, and component interfaces.

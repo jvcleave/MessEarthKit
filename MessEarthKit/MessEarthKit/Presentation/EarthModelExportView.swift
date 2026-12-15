@@ -160,6 +160,7 @@ final class EarthModelExportViewModel
 struct EarthModelExportView: View
 {
     let viewModel: EarthWorkspaceViewModel
+    @State private var errorDraft: String?
 
     var body: some View
     {
@@ -185,7 +186,7 @@ struct EarthModelExportView: View
                 }
                 if format.isOptimized
                 {
-                    EarthExportOptimizationControls(settings: export.optimization, showsTextureOptions: format == .optimizedUSDZ, setSettings: viewModel.setExportOptimization)
+                    EarthExportOptimizationControls(errorDraft: $errorDraft, settings: export.optimization, showsTextureOptions: format == .optimizedUSDZ, setSettings: viewModel.setExportOptimization)
                         .disabled(viewModel.isLoading)
                 }
                 Text("One file keeps the selected models' placement, materials and textures.").foregroundStyle(.secondary)
@@ -194,7 +195,7 @@ struct EarthModelExportView: View
                 if !export.issues.isEmpty { Text("Choose fewer models, export separately, or adjust the destination in Advanced.").foregroundStyle(.secondary) }
                 if let error = export.errorMessage { EarthErrorMessage(error, color: .orange) }
                 Button("Check \(format.rawValue)", action: viewModel.checkCombinedExport)
-                    .disabled(viewModel.isLoading || viewModel.preparedModels.selectedCount == 0)
+                    .disabled(viewModel.isLoading || viewModel.preparedModels.selectedCount == 0 || (format.isOptimized && EarthExportOptimizationControls.validation(errorDraft) != nil))
             }
         }
         .font(.callout)

@@ -55,12 +55,24 @@ struct EarthProjectCardView: View
                     .menuIndicator(.hidden)
             }
         }
-        .alert("Rename Project", isPresented: $renaming)
+        .sheet(isPresented: $renaming)
         {
-            TextField("Project title", text: $name)
-            Button("Cancel", role: .cancel) {}
-            Button("Save") { if canRename { project.setTitle(name) } }
-                .disabled(!canRename || name.utf8.count > 512 || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            VStack(alignment: .leading, spacing: 14)
+            {
+                Text("Rename Project").font(.headline)
+                let validation = InspectorNameValidation.required(name)
+                InspectorTextField("Project name", text: $name, validation: validation)
+                    .disabled(!canRename)
+                HStack
+                {
+                    Spacer()
+                    Button("Cancel") { renaming = false }.keyboardShortcut(.cancelAction)
+                    Button("Save") { project.setTitle(name); renaming = false }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(!canRename || validation != nil)
+                }
+            }
+            .padding(20).frame(width: 400)
         }
     }
 

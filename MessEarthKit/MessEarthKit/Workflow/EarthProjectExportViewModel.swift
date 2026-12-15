@@ -39,6 +39,7 @@ final class EarthProjectExportViewModel
     private(set) var managementError: String?
     private(set) var history: [EarthProjectExportItem] = []
     private(set) var unrecordedExport: EarthProjectExportRecord?
+    private(set) var lastCityExport: [UUID: String] = [:]
     private var cityNames: [UUID: String] = [:]
 
     func cityName(for id: UUID) -> String? { cityNames[id] }
@@ -46,7 +47,7 @@ final class EarthProjectExportViewModel
     func setCityName(_ name: String?, for id: UUID)
     {
         guard !isBusy else { return }
-        cityNames[id] = name
+        cityNames[id] = name.map { EarthExportFilename.removingSuffix($0, fileExtension: "messearth") }
     }
 
     private var manualNames: [UUID: String] = [:]
@@ -56,7 +57,7 @@ final class EarthProjectExportViewModel
     func setManualName(_ value: String?, for id: UUID)
     {
         guard !isBusy else { return }
-        manualNames[id] = value
+        manualNames[id] = value.map { EarthExportFilename.removingSuffix($0, fileExtension: format(for: id).fileExtension) }
     }
 
     private var formats: [UUID: EarthExportFormat] = [:]
@@ -80,7 +81,7 @@ final class EarthProjectExportViewModel
     func options(for variantID: UUID) -> EarthExportOptions
     { format(for: variantID).deliveryOptions(requestedOptions(for: variantID)) }
 
-    func format(for variantID: UUID) -> EarthExportFormat { formats[variantID] ?? .glb }
+    func format(for variantID: UUID) -> EarthExportFormat { formats[variantID] ?? .usdz }
     func optimization(for variantID: UUID) -> EarthExportOptimizationSettings { optimizationChoices[variantID] ?? .init() }
 
     func setFormat(_ format: EarthExportFormat, variantID: UUID)
@@ -185,7 +186,8 @@ final class EarthProjectExportViewModel
                             : "Writing city models \(value.completedModels.formatted()) / \(value.totalModels.formatted())"
                     }
                 }
-                status = "Exported \(url.lastPathComponent)"
+                lastCityExport[variantID] = url.lastPathComponent
+                status = "City package exported"
             }
             catch is CancellationError { status = "City export cancelled" }
             catch

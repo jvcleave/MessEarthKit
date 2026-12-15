@@ -70,6 +70,14 @@ struct EarthExportFilename: Codable, Equatable, Sendable
         return parts.filter { !$0.isEmpty }.joined(separator: separator.rawValue)
     }
 
+    static let nameGuidance = "Enter a name without an extension or leading period. Use letters, numbers, spaces, periods, hyphens or underscores. Keep the full name within 245 bytes."
+
+    static func removingSuffix(_ value: String, fileExtension: String) -> String
+    {
+        let suffix = "." + fileExtension
+        return value.lowercased().hasSuffix(suffix) ? String(value.dropLast(suffix.count)) : value
+    }
+
     static func validated(_ fileName: String, format: EarthExportFormat) throws -> String
     {
         try validated(fileName, suffix: "." + format.fileExtension)

@@ -23,10 +23,16 @@ final class EarthExportRenameViewModel: Identifiable
         self.automaticName = automaticName
     }
 
+    var nameValidation: String?
+    {
+        do { _ = try record.renamed(to: name); return nil }
+        catch { return error.localizedDescription }
+    }
+
     func setName(_ value: String)
     {
         cancelLookup()
-        name = value
+        name = EarthExportFilename.removingSuffix(value, fileExtension: record.format.fileExtension)
         errorMessage = nil
     }
 
@@ -42,8 +48,7 @@ final class EarthExportRenameViewModel: Identifiable
             {
                 let value = try await automaticName()
                 guard let self, generation == job, !Task.isCancelled else { return }
-                let suffix = "." + record.format.fileExtension
-                name = value.lowercased().hasSuffix(suffix) ? String(value.dropLast(suffix.count)) : value
+                name = EarthExportFilename.removingSuffix(value, fileExtension: record.format.fileExtension)
                 isResolving = false
                 task = nil
             }

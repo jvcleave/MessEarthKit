@@ -2,6 +2,7 @@ import SwiftUI
 
 struct EarthProjectExportControls: View
 {
+    @State private var errorDraft: String?
     let stem: String
     let cityStem: String
     let startCityExport: (String) -> Void
@@ -25,7 +26,7 @@ struct EarthProjectExportControls: View
             }.disabled(!canStartWork)
             if export.format(for: variantID).isOptimized
             {
-                EarthExportOptimizationControls(settings: export.optimization(for: variantID), showsTextureOptions: export.format(for: variantID) == .optimizedUSDZ, setSettings: { export.setOptimization($0, variantID: variantID) })
+                EarthExportOptimizationControls(errorDraft: $errorDraft, settings: export.optimization(for: variantID), showsTextureOptions: export.format(for: variantID) == .optimizedUSDZ, setSettings: { export.setOptimization($0, variantID: variantID) })
                     .disabled(!canStartWork)
             }
             LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)], alignment: .leading, spacing: 6)
@@ -44,16 +45,14 @@ struct EarthProjectExportControls: View
                     .font(.caption).foregroundStyle(.secondary)
             }
             let filename = stem + "." + format.fileExtension
-            let valid = (try? EarthExportFilename.validated(filename, format: format)) != nil
-            HStack
-            {
-                TextField("Filename", text: Binding(get: { stem }, set: { export.setManualName($0, for: variantID) }))
-                Text("." + format.fileExtension).foregroundStyle(.secondary)
-                Button("Auto") { export.setManualName(nil, for: variantID) }
-                    .disabled(export.manualName(for: variantID) == nil)
-            }.disabled(!canStartWork)
-            if valid { Text(filename).font(.caption).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
-            else { EarthErrorMessage("Enter a name without the extension. Use letters, numbers, spaces, periods, hyphens or underscores and keep the filename within 245 bytes.") }
+            let validName = (try? EarthExportFilename.validated(filename, format: format)) != nil
+            let valid = validName && (!format.isOptimized || EarthExportOptimizationControls.validation(errorDraft) == nil)
+            InspectorFilenameField(
+                title: "Filename", stem: Binding(get: { stem }, set: { if $0 != stem { export.setManualName($0, for: variantID) } }),
+                fileExtension: format.fileExtension, validation: validName ? nil : EarthExportFilename.nameGuidance,
+                canReset: export.manualName(for: variantID) != nil, reset: { export.setManualName(nil, for: variantID) }
+            )
+            .disabled(!canStartWork)
             HStack
             {
                 Button("Export \(export.format(for: variantID).rawValue)", action: startExport)
@@ -62,26 +61,7 @@ struct EarthProjectExportControls: View
                     .disabled(!valid || !isDownloaded || !canStartWork || !canQueue || isQueued || export.isLoadingHistory || export.historyError != nil)
                 if export.isLoadingHistory || export.isManagingHistory { ProgressView().controlSize(.small) }
             }
-            DisclosureGroup("City Package (.messearth)")
-            {
-                VStack(alignment: .leading, spacing: 6)
-                {
-                    Text("Export the whole capture with native detail and three simplified levels. Requires opaque, unlit materials. This experimental folder is saved outside project history.")
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    HStack
-                    {
-                        TextField("Package name", text: Binding(get: { cityStem }, set: { export.setCityName($0, for: variantID) }))
-                        Text(".messearth").foregroundStyle(.secondary)
-                        Button("Auto") { export.setCityName(nil, for: variantID) }
-                            .disabled(export.cityName(for: variantID) == nil)
-                    }
-                    let validName = (try? EarthExportFilename.cityPackageName(cityStem)) != nil
-                    if !validName { EarthErrorMessage("Use a shorter package name without an extension or special characters.") }
-                    Button("Export City Package…") { startCityExport(cityStem) }
-                        .disabled(!validName || !isDownloaded)
-                }
-                .disabled(!canStartWork)
-            }
+            cityPackage
             if export.variantID == variantID
             {
                 if export.isLoading
@@ -98,6 +78,42 @@ struct EarthProjectExportControls: View
                 { EarthErrorMessage(error).font(.caption) }
             }
             EarthExportHistoryView(export: export, variantID: variantID, canStartWork: canStartWork)
+        }
+    }
+
+    private var cityPackage: some View
+    {
+        DisclosureGroup("City Package")
+        {
+            VStack(alignment: .leading, spacing: 9)
+            {
+                Text("Experimental. Exports the full capture at native detail and three simplified levels. Requires opaque, unlit materials.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                let valid = (try? EarthExportFilename.cityPackageName(cityStem)) != nil
+                InspectorFilenameField(
+                    title: "Package name", stem: Binding(get: { cityStem }, set: { if $0 != cityStem { export.setCityName($0, for: variantID) } }),
+                    fileExtension: "messearth", validation: valid ? nil : EarthExportFilename.nameGuidance,
+                    canReset: export.cityName(for: variantID) != nil, reset: { export.setCityName(nil, for: variantID) }
+                )
+                Text("Saved outside project history.").font(.caption).foregroundStyle(.secondary)
+                Button { startCityExport(cityStem) } label: {
+                    Text("Export City Package…").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!valid || !isDownloaded)
+                if let name = export.lastCityExport[variantID]
+                {
+                    Divider()
+                    Label {
+                        Text("Last export: \(name)").foregroundStyle(.secondary).textSelection(.enabled)
+                    } icon: {
+                        Image(systemName: "checkmark.circle").foregroundStyle(.green)
+                    }
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.top, 4)
+            .disabled(!canStartWork)
         }
     }
 }

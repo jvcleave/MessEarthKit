@@ -10,23 +10,23 @@ struct EarthLocationRenameView: View
         VStack(alignment: .leading, spacing: 16)
         {
             Text("Rename Location").font(.headline)
-            HStack
+            let validation = InspectorNameValidation.required(viewModel.name)
+            InspectorTextField("Location name", text: Binding(get: { viewModel.name }, set: viewModel.setName),
+                               validation: validation ?? viewModel.errorMessage)
             {
-                TextField("Name", text: Binding(get: { viewModel.name }, set: viewModel.setName))
-                    .textFieldStyle(.roundedBorder).disabled(viewModel.isSaving)
                 EarthAutomaticNameMenu(area: viewModel.area, names: viewModel.suggestions,
                                        refresh: viewModel.useAutomaticName, choose: viewModel.choose)
                     .disabled(viewModel.isSaving)
                 if viewModel.isResolving || viewModel.isSaving { ProgressView().controlSize(.small) }
             }
-            if let error = viewModel.errorMessage { EarthErrorMessage(error) }
+            .disabled(viewModel.isSaving)
             HStack
             {
                 Spacer()
                 Button("Cancel") { viewModel.cancelLookup(); dismiss() }.keyboardShortcut(.cancelAction)
                     .disabled(viewModel.isSaving)
                 Button("Rename", action: viewModel.save).keyboardShortcut(.defaultAction)
-                    .disabled(viewModel.isSaving || viewModel.isResolving || viewModel.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(viewModel.isSaving || viewModel.isResolving || validation != nil)
             }
         }
         .padding(20)
@@ -57,7 +57,7 @@ struct EarthAutomaticNameMenu: View
             Divider()
             Button("Use Coordinates") { choose(.custom(EarthLocationDraft.coordinates(area.center))) }
         } label: {
-            Text("Auto")
+            Text("Auto Name")
         } primaryAction: { refresh() }
         .fixedSize()
     }

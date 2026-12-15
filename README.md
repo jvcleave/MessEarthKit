@@ -64,7 +64,7 @@ remembered across launches. See [storage details](docs/APP_STORAGE.md#moving-sto
 
 1. Search for a place or enter decimal latitude and longitude, such as
    `41.88, -87.62`. Choose a result or pan to the desired map centre.
-2. Choose **Add Location**. Use **Auto** for place suggestions, choose coordinates or type a name.
+2. Choose **Add Location**. Use **Auto Name** for place suggestions, choose coordinates or type a name.
 3. Set **Width (m)** and **Depth (m)** or use **Draw Area** and adjust the box.
    **Done** exits drawing. Choose **Save Location** to keep the area.
 4. Select the location and choose **Add Variant**. Pick **Detail**, optionally
@@ -130,12 +130,12 @@ Preview choices do not change downloaded files or export options.
 ## Export
 
 1. Return to the project and select the variant in the sidebar.
-2. In **Export & Saved Files**, select **GLB**, **Optimized GLB**, **USDZ** or **Optimized USDZ**,
+2. In **Export & Saved Files**, select **USDZ** (default), **Optimized USDZ**, **GLB** or **Optimized GLB**,
    then choose the included contents with the checkboxes.
    Export appears after the download is complete and becomes available when the
    queued preparation finishes or is cancelled.
 3. Review the filename or enter your own name without the extension.
-   **Auto** restores the pattern from **Settings → Export Filenames**.
+   **Use Auto Name** restores the pattern from **Settings → Export Filenames**.
    Choose the matching **Export** button. Preparation runs offline first if needed.
 4. Choose **Show in Finder** beside the completed export.
 
@@ -180,8 +180,8 @@ again creates another file and keeps earlier exports in the history. Export
 does not require the whole capture to fit in Preview.
 
 For an experimental offline [city package](docs/TECHNICAL_REFERENCE.md#export-a-complete-city-from-one-capture),
-expand **Export & Saved Files → City Package (.messearth)** on a downloaded
-variant. Review the package name, choose **Export City Package…** and select
+expand **Export & Saved Files → City Package** on a downloaded
+variant. Review the package name with its fixed `.messearth` extension, choose **Export City Package…** and select
 a folder outside app storage. Finder reveals the completed directory. Keep its
 files together. The package includes native detail and three simplified levels
 and requires opaque, unlit materials. Queue Manager, project export history

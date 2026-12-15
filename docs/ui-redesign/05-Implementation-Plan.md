@@ -4,6 +4,10 @@
 
 **Planning only.** Each phase ends at a usable checkpoint. Complexity is relative. S is isolated presentation or evidence work, M spans several controls or owners, L changes workflow or lifetime, and XL includes a new persistence transaction or cross-window behavior. No calendar estimate assumes a known design or test environment.
 
+## Form migration
+
+Follow the [Input fields and City Package migration](08-Input-Fields.md) across phases 3–9. Include the experimental .messearth folder in phase 6 as an independent export with its own name and user-selected destination. Verify native and three simplified levels, opaque unlit material requirements and exclusion from project history in phase 10.
+
 ## Recommended sequence
 
 | Phase | Size | Depends on | Deliverable and reason for order |

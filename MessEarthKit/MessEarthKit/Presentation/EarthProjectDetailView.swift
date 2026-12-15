@@ -47,7 +47,7 @@ struct EarthProjectDetailView: View
     {
         VStack(alignment: .leading, spacing: 0)
         {
-            TextField("Project title", text: Binding(get: { project.title }, set: project.setTitle))
+            InspectorTextField("Project name", text: Binding(get: { project.title }, set: project.setTitle), prompt: "Untitled Project", validation: project.titleValidation)
                 .disabled(project.isBusy).padding()
             EarthLocationNavigator(project: project, library: library)
             Divider()

@@ -45,8 +45,12 @@ struct EarthProjectLocationView: View
         {
             if let detail = workspace.variantDetail
             {
-                TextField("Variant name (optional)", text: $workspace.variantName)
-                    .disabled(project.isBusy)
+                let validation = InspectorNameValidation.variant(workspace.variantName)
+                InspectorTextField("Variant name", text: $workspace.variantName, prompt: "Automatic", validation: validation)
+                {
+                    InspectorAutoNameButton { workspace.variantName = "" }.disabled(workspace.variantName.isEmpty)
+                }
+                .disabled(project.isBusy || !library.canStartWork)
                 Picker("Detail", selection: Binding(get: { detail }, set: { workspace.variantDetail = $0 }))
                 {
                     ForEach(EarthProjectDetail.allCases)
@@ -58,7 +62,7 @@ struct EarthProjectLocationView: View
                 HStack
                 {
                     Button("Create Variant") { project.addVariant(location.id, detail: detail, name: workspace.variantName) }
-                        .disabled(!project.canAddVariant || !library.canStartWork || workspace.variantName.utf8.count > 256)
+                        .disabled(!project.canAddVariant || !library.canStartWork || validation != nil)
                     Button("Cancel", action: workspace.cancelVariant).disabled(project.isBusy)
                 }
             }
