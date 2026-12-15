@@ -73,6 +73,7 @@ final class EarthWorkspaceViewModel
     @ObservationIgnored private var previewedSectionID: Int?
     @ObservationIgnored private let preparationService: EarthModelPreparationService
     @ObservationIgnored private let appFiles: EarthAppFiles
+    var credentialsURL: URL { settings.credentialsURL }
     @ObservationIgnored private let settings: EarthSettingsViewModel
     @ObservationIgnored private var keepsPreviewResources = false
 

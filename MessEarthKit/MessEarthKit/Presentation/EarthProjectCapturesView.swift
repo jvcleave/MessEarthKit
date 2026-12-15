@@ -55,7 +55,15 @@ struct EarthProjectCaptureCard: View
             }
             .lineLimit(1)
             if let error = project.captureError(variant.id)
-            { EarthErrorMessage(error) }
+            {
+                EarthErrorMessage(error)
+                EarthIPRecoveryButton(
+                    message: error,
+                    destination: library.settings.credentialsURL,
+                    canRetry: library.canStartWork && project.canDownload(variant.id)
+                )
+                { library.download(project.id, captureID: variant.id) }
+            }
             EarthProjectCaptureProgressView(captureID: variant.id, project: project)
             HStack
             {

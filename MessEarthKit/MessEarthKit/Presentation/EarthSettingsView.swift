@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import MessEarthKit
 import Observation
@@ -12,6 +13,7 @@ final class EarthSettingsViewModel
     private(set) var settings: EarthAppSettings?
     private(set) var settingsError: String?
     private(set) var credentialError: String?
+    private(set) var pageError: String?
     private(set) var credentialStatus = ""
     private(set) var isSavingKey = false
     @ObservationIgnored private let store: EarthAppSettingsStore
@@ -113,13 +115,29 @@ final class EarthSettingsViewModel
         await settingsTask?.value
     }
 
-    func setConsoleLink(_ link: String?)
+    var credentialsURL: URL
     {
-        guard var settings, link.map({ EarthNetworkSettings.consoleURL($0) != nil }) ?? true else { return }
-        settings.consoleLink = link
-        self.settings = settings
-        pendingSettings = settings
-        savePendingSettings()
+        settings?.credentialsPage.flatMap(EarthCloudCredentials.destination) ?? EarthCloudCredentials.defaultURL
+    }
+
+    func pasteCredentialsPage()
+    {
+        guard let value = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let url = EarthCloudCredentials.destination(value)
+        else
+        {
+            pageError = "Copy the Google Cloud Console URL under /apis/credentials or /apis/credentials/key/ with only the optional project query. Never paste the API key here."
+            return
+        }
+        setCredentialsPage(url.absoluteString)
+    }
+
+    func setCredentialsPage(_ value: String?)
+    {
+        guard var settings else { return }
+        pageError = nil
+        settings.credentialsPage = value
+        update(settings)
     }
 
     var naming: EarthExportFilename { settings?.exportFilename ?? EarthExportFilename() }
@@ -137,6 +155,11 @@ final class EarthSettingsViewModel
     {
         guard var settings else { return }
         settings.showsUsageDetails = value
+        update(settings)
+    }
+
+    private func update(_ settings: EarthAppSettings)
+    {
         self.settings = settings
         pendingSettings = settings
         savePendingSettings()
@@ -213,7 +236,24 @@ struct EarthSettingsView: View
                 if !viewModel.credentialStatus.isEmpty { Text(viewModel.credentialStatus).foregroundStyle(.secondary) }
                 if let error = viewModel.credentialError { EarthErrorMessage(error) }
             }
-            EarthIPRestrictionsView(settings: viewModel)
+            Section("Network & IP Restrictions")
+            {
+                EarthIPRestrictionsView(destination: viewModel.credentialsURL)
+                DisclosureGroup("Custom Google Cloud link")
+                {
+                    Text("Optional. Copy the address of your key’s settings page in Google Cloud Console. Update this link if you switch keys.")
+                    if let page = viewModel.settings?.credentialsPage
+                    { Text(page).font(.caption).textSelection(.enabled) }
+                    HStack
+                    {
+                        Button("Paste Console Link", action: viewModel.pasteCredentialsPage)
+                        if viewModel.settings?.credentialsPage != nil
+                        { Button("Reset Link") { viewModel.setCredentialsPage(nil) } }
+                    }
+                    .disabled(viewModel.settings == nil)
+                    if let error = viewModel.pageError { EarthErrorMessage(error) }
+                }
+            }
             Section("Export Filenames")
             {
                 let naming = viewModel.naming

@@ -231,3 +231,26 @@ private func appFilesTestRoot() throws -> URL
     await #expect(throws: (any Error).self) { try await EarthAppFiles.openStorage(defaultRoot: unused, selectionFile: selection) }
     #expect(!FileManager.default.fileExists(atPath: unused.path))
 }
+
+@Test func earthCloudCredentialsPageAndSettings() async throws
+{
+    let page = "https://console.cloud.google.com/apis/credentials/key/example-id?project=sample-project"
+    #expect(EarthCloudCredentials.destination(page)?.absoluteString == page)
+    for invalid in [page + "&key=PRIVATE", page + "#fragment", page.replacingOccurrences(of: "example-id", with: "AIzaPRIVATE"),
+                    page.replacingOccurrences(of: ".com/", with: ".com.example.org/"), page.replacingOccurrences(of: "https:", with: "http:")]
+    { #expect(EarthCloudCredentials.destination(invalid) == nil) }
+
+    let root = try appFilesTestRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let files = try EarthAppFiles(storageRootURL: root)
+    try await files.initialize()
+    let store = EarthAppSettingsStore(files: files)
+    try await files.writeMetadata(Data(#"{"version":1,"showsUsageDetails":true}"#.utf8), location: .settings)
+    var settings = try await store.load()
+    #expect(settings.credentialsPage == nil && settings.showsUsageDetails)
+    settings.credentialsPage = page
+    try await store.save(settings)
+    #expect(try await store.load() == settings)
+    settings.credentialsPage = page + "&key=PRIVATE"
+    await #expect(throws: EarthAppSettingsError.invalidData) { try await store.save(settings) }
+}

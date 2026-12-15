@@ -265,9 +265,16 @@ distinguishes recognized Google failures without displaying the server body.
 
 ### HTTP 403 and rotating IPv6 addresses
 
-**Settings → Network & IP Restrictions → Check Public IPs** contacts
-[ipify](https://www.ipify.org/) only when requested. It shows the public
-addresses that service sees, which can differ from the route to Google Cloud.
+In **Settings → Network & IP Restrictions**, choose **Check Public IPs**.
+For an IP block or an unexplained 403, **Check IP Restrictions…** on the
+failed download opens the same tools. The check contacts [ipify](https://www.ipify.org/)
+over HTTPS for each address family. It sends no Google API key. A VPN or proxy
+can cause Google to see a different address.
+
+Choose **Copy & Open Google Cloud** beside the address you need. To open a
+specific key next time, copy its Google Cloud Console page URL and choose
+**Custom Google Cloud link → Paste Console Link** in Settings. Use **Reset Link**
+when switching keys.
 
 An IP-restricted key can work over IPv4 while Google rejects requests over IPv6.
 Temporary IPv6 addresses can rotate, so allowing an individual address may fix
@@ -284,8 +291,8 @@ the error only until the next rotation.
    `2001:db8:1234:5678::/64` covers addresses within that `/64`. This is a
    documentation example; use your own assigned subnet. The rule permits any
    device in that subnet that has the key to use it.
-4. Remove individual IPv6 entries covered by the subnet rule. Keep your public
-   IPv4 entry and the **Map Tiles API** restriction, save, and retry the download.
+4. Remove obsolete rules only if you no longer need them. Keep the **Map Tiles API**
+   restriction, save, then choose **Retry Download** or **Resume Download**.
 
 This covers address rotation within the allowed subnet. If your ISP changes the
 network prefix, or you move to another network or VPN, update the allowlist.

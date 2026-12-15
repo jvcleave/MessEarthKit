@@ -18,17 +18,17 @@ struct EarthAppSettings: Codable, Equatable, Sendable
 {
     let version: Int
     var showsUsageDetails: Bool
-    var consoleLink: String?
+    var credentialsPage: String?
     var exportFilename: EarthExportFilename?
     var workspaces: [UUID: EarthWorkspacePreferences]?
 
     func validate() throws
     {
         guard version == 1 else { throw EarthAppSettingsError.unsupportedVersion }
-        if let consoleLink, EarthNetworkSettings.consoleURL(consoleLink) == nil { throw EarthAppSettingsError.invalidData }
+        if let credentialsPage, EarthCloudCredentials.destination(credentialsPage) == nil { throw EarthAppSettingsError.invalidData }
         guard workspaces?.values.contains(where: { value in
-            value.camera?.isValid == false || value.navigatorWidth.map { !(200...340).contains($0) } == true
-                || value.inspectorWidth.map { !(340...500).contains($0) } == true
+            value.camera?.isValid == false || value.navigatorWidth.map { !(200 ... 340).contains($0) } == true
+                || value.inspectorWidth.map { !(340 ... 500).contains($0) } == true
         }) != true, exportFilename?.fields.isEmpty != true
         else { throw EarthAppSettingsError.invalidData }
     }

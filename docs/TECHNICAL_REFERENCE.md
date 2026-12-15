@@ -1232,12 +1232,17 @@ The optional Keychain generic-password item uses service
 Google Cloud project ID. Save failures are explicit. Keys stay out of
 project/settings JSON and source artifacts.
 
-The optional public address check uses ephemeral HTTPS requests to
-[the IPv4 and IPv6 ipify endpoints](https://www.ipify.org/). Each response is
-limited to 64 bytes and checked for the requested address family. Addresses
-stay in the current view. The derived IPv6 /64 is a suggestion only. No key is
-included in the lookup. Saved credentials links must use HTTPS on
-`console.cloud.google.com` and point to the credentials page or key details.
+**Check Public IPs** and **Refresh** make independent, ephemeral HTTPS requests
+to `api.ipify.org` and `api6.ipify.org`. These checks use no Google credentials
+and do not count as tile requests. Results stay in memory until the view closes
+or a new check begins. Only an exact match between the observed IPv6 address
+and an active interface with a /64 mask enables the subnet copy action. This
+cannot establish who controls the network or which route Google sees.
+
+The download recovery sheet is available for IP-restricted and unclassified
+HTTP 403 responses, including retained interruption messages. Copy actions
+place a single address or CIDR on the system clipboard. The user edits the
+rules in Google Cloud and explicitly retries the existing download.
 
 For setup, error messages, IP/subnet restrictions and recovery steps, see the
 [README troubleshooting section](../README.md#troubleshooting).

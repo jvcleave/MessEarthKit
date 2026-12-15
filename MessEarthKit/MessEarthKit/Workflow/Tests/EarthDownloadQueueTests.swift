@@ -238,3 +238,24 @@ private actor PreparationGateFixture
     await #expect(throws: EarthProjectStoreError.sourceMismatch)
     { try await service.download(variantID: firstID, archive: second, apiKey: "fixture", progress: { _ in }) }
 }
+
+@Test func earthIPRestrictionRecovery()
+{
+    for reason in [EarthServiceRejection.permissionDenied, .ipRestricted, .billingDisabled, .quotaExceeded, .apiDisabled]
+    {
+        let message = EarthCaptureError.serviceRejected(reason: reason, statusCode: 403).localizedDescription
+        #expect(EarthPublicAddresses.offersRecovery(message) == (reason == .ipRestricted || reason == .permissionDenied))
+    }
+    #expect(EarthPublicAddresses.publicIPv4("8.8.8.8") == "8.8.8.8")
+    #expect(EarthPublicAddresses.publicIPv4("192.168.1.5") == nil)
+    #expect(EarthPublicAddresses.publicIPv4("8.8.8.8/0") == nil)
+    #expect(EarthPublicAddresses.publicIPv6("fe80::1%en0") == nil)
+    #expect(EarthPublicAddresses.publicIPv6("::ffff:127.0.0.1") == nil)
+    let ip = "2001:db8:abcd:1::1234"
+    #expect(EarthPublicAddresses.publicIPv6(ip) == ip)
+    let local = Data([32, 1, 13, 184, 171, 205, 0, 1, 0, 0, 0, 0, 0, 0, 18, 52])
+    let mask = Data(repeating: 255, count: 8) + Data(repeating: 0, count: 8)
+    #expect(EarthPublicAddresses.subnet(ip, local: local, mask: mask) == "2001:db8:abcd:1::/64")
+    #expect(EarthPublicAddresses.subnet("2001:db8:abcd:1::5", local: local, mask: mask) == nil)
+    #expect(EarthPublicAddresses.subnet(ip, local: local, mask: local) == nil)
+}

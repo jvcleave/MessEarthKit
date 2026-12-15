@@ -112,7 +112,16 @@ struct EarthSourceDownloadView: View
             Text(download.status).font(.headline)
             Text(download.selectionSummary).foregroundStyle(.secondary)
             Text(download.summary).foregroundStyle(.secondary)
-            if let error = download.errorMessage { EarthErrorMessage(error, color: .orange) }
+            if let error = download.errorMessage
+            {
+                EarthErrorMessage(error, color: .orange)
+                EarthIPRecoveryButton(
+                    message: error,
+                    destination: viewModel.credentialsURL,
+                    canRetry: download.archive != nil && !download.isLoading && !viewModel.isLoading && !viewModel.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                )
+                { download.resume(apiKey: viewModel.apiKey) }
+            }
             if !download.isLoading, download.archive?.state == .downloaded
             {
                 Text("Preparation runs offline. Original downloads are retained.").foregroundStyle(.secondary)

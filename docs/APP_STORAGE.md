@@ -74,6 +74,13 @@ projects, request history and source artifacts. Library preferences go through
 the one settings owner and `appSettings.json`. The file owner retains only the
 storage-location bookmark in a separate bootstrap file, described below; feature
 views/stores do not introduce independent preference files or `UserDefaults`.
+The optional schema 1 `credentialsPage` preference accepts HTTPS links on
+`console.cloud.google.com` under `/apis/credentials` or
+`/apis/credentials/key/<id>` with only an optional `project` query. This can
+include a project ID and key resource ID. The app checks the URL before saving
+and when loading. Resetting the link removes the field. Public IP lookup
+results are never saved to the library.
+
 The request ledger is app-wide.
 
 Schema 1 settings accept an optional `workspaces` dictionary keyed by project
