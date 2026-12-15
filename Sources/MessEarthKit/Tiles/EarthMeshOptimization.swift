@@ -4,7 +4,7 @@ import simd
 
 enum EarthMeshOptimization
 {
-    static func optimize(_ mesh: EarthMesh, material: EarthMaterial, options: EarthExportOptions, profile: EarthMeshOptimizationProfile) throws -> (mesh: EarthMesh, error: Float)
+    static func optimize(_ mesh: EarthMesh, material: EarthMaterial, options: EarthExportOptions, profile: EarthMeshOptimizationProfile, overviewCopy: Bool = false) throws -> (mesh: EarthMesh, error: Float)
     {
         try Task.checkCancellation()
         var source: [Float] = []
@@ -20,7 +20,7 @@ enum EarthMeshOptimization
         }
         let result = source.withUnsafeBytes
         { bytes in mesh.triangleIndices.withUnsafeBufferPointer
-        { indices in EMOOptimize(bytes.bindMemory(to: EMOVertex.self).baseAddress, mesh.vertices.count, indices.baseAddress, indices.count, profile.triangleFraction, profile.maximumErrorMeters, material.alphaMode == .blend ? 1 : 0) }
+        { indices in EMOOptimize(bytes.bindMemory(to: EMOVertex.self).baseAddress, mesh.vertices.count, indices.baseAddress, indices.count, profile.triangleFraction, profile.maximumErrorMeters, material.alphaMode == .blend ? 1 : 0, overviewCopy ? 1 : 0) }
         }
         defer { EMORelease(result) }
         try Task.checkCancellation()

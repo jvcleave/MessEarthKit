@@ -15,8 +15,14 @@ let package = Package(
     ],
     targets: [
         .target(name: "EarthMeshOptimizer", exclude: ["vendor/LICENSE.md"], publicHeadersPath: "include"),
-        .target(name: "MessEarthKit", dependencies: [.product(name: "MessGLBKit", package: "MessGLBKit"), .product(name: "MessUSDZArchiveKit", package: "MessUSDZArchiveKit"), "EarthMeshOptimizer"], resources: [.copy("Resources/ThirdPartyNotices")], linkerSettings: [.linkedLibrary("sqlite3")]),
-        .testTarget(name: "MessEarthKitTests", dependencies: ["MessEarthKit", .product(name: "MessUSDZArchiveKit", package: "MessUSDZArchiveKit")], resources: [.copy("Fixtures")]),
+        .target(name: "MessEarthAssetKit", path: "Packages/MessEarthAssetKit/Sources/MessEarthAssetKit"),
+        .target(
+            name: "MessEarthKit",
+            dependencies: [.product(name: "MessGLBKit", package: "MessGLBKit"), .product(name: "MessUSDZArchiveKit", package: "MessUSDZArchiveKit"), "EarthMeshOptimizer", "MessEarthAssetKit"],
+            resources: [.copy("Resources/ThirdPartyNotices")],
+            linkerSettings: [.linkedLibrary("sqlite3")]
+        ),
+        .testTarget(name: "MessEarthKitTests", dependencies: ["MessEarthKit", "MessEarthAssetKit", .product(name: "MessUSDZArchiveKit", package: "MessUSDZArchiveKit")], resources: [.copy("Fixtures")]),
         // Compile actual app storage/workflow/renderer sources for headless verification,
         // without exposing app types from the public SDK or launching its UI.
         .testTarget(

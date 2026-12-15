@@ -4,11 +4,44 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 #include <vector>
+
+// Count directed edges by position, across UV splits. The native border
+// classifier accepts any opposite edge, even if several faces share it.
+// A surplus in either direction is still an open edge for this page.
+static void lockOpenEdges(const std::vector<EMOVertex>& vertices,
+    const std::vector<unsigned int>& indices, std::vector<unsigned char>& locks)
+{
+    std::vector<unsigned int> position(vertices.size());
+    meshopt_generatePositionRemap(position.data(), vertices[0].position, vertices.size(), sizeof(EMOVertex));
+    std::vector<std::pair<uint64_t, int>> edges;
+    edges.reserve(indices.size());
+    for (size_t i = 0; i < indices.size(); i += 3) {
+        for (size_t j = 0; j < 3; ++j) {
+            unsigned int a = position[indices[i + j]];
+            unsigned int b = position[indices[i + (j + 1) % 3]];
+            if (a == b) continue;
+            uint64_t key = (uint64_t(std::min(a, b)) << 32) | std::max(a, b);
+            edges.emplace_back(key, a < b ? 1 : -1);
+        }
+    }
+    std::sort(edges.begin(), edges.end());
+    for (size_t i = 0; i < edges.size();) {
+        uint64_t key = edges[i].first;
+        int64_t balance = 0;
+        while (i < edges.size() && edges[i].first == key)
+            balance += edges[i++].second;
+        if (balance != 0) {
+            locks[key >> 32] = meshopt_SimplifyVertex_Lock;
+            locks[uint32_t(key)] = meshopt_SimplifyVertex_Lock;
+        }
+    }
+}
 
 EMOResult EMOOptimize(const EMOVertex *vertices, size_t vertexCount,
     const uint32_t *indices, size_t indexCount, float fraction,
-    float error, int preservesTriangleOrder)
+    float error, int preservesTriangleOrder, int overviewCopy)
 {
     EMOResult result = {};
     if (!vertices || !indices || !vertexCount || !indexCount || indexCount % 3
@@ -28,11 +61,38 @@ EMOResult EMOOptimize(const EMOVertex *vertices, size_t vertexCount,
         if (!preservesTriangleOrder && fraction < 1 && error > 0) {
             size_t target = std::max(size_t(3), size_t(double(indexCount / 3) * fraction) * 3);
             std::vector<unsigned int> simplified(indexCount);
-            const float weights[9] = {1, 1, 1, 10, 10, 1, 1, 1, 1};
+            const float uvWeight = overviewCopy ? 0.25f : 10.f;
+            const float weights[9] = {1, 1, 1, uvWeight, uvWeight, 1, 1, 1, 1};
+            unsigned int flags = meshopt_SimplifyLockBorder | meshopt_SimplifyErrorAbsolute;
+            std::vector<unsigned char> locks;
+            if (overviewCopy) {
+                // A distant copy may collapse across interior UV seams. Keep open
+                // edges locked and retain each mesh's actual six spatial extrema.
+                flags |= meshopt_SimplifyPermissive;
+                locks.resize(unique, 0);
+                lockOpenEdges(compact, topology, locks);
+                for (int axis = 0; axis < 3; ++axis) {
+                    size_t lo = 0, hi = 0;
+                    for (size_t v = 1; v < unique; ++v) {
+                        if (compact[v].position[axis] < compact[lo].position[axis]) lo = v;
+                        if (compact[v].position[axis] > compact[hi].position[axis]) hi = v;
+                    }
+                    // An immobile point can still lose every incident face.
+                    // Keep one complete triangle for each extreme so vertex
+                    // fetch compaction cannot drop a roof or thin spire.
+                    for (size_t extreme : {lo, hi}) {
+                        auto corner = std::find(topology.begin(), topology.end(), extreme);
+                        if (corner == topology.end()) { result.status = 1; return result; }
+                        size_t start = size_t(corner - topology.begin()) / 3 * 3;
+                        for (size_t i = start; i < start + 3; ++i)
+                            locks[topology[i]] = meshopt_SimplifyVertex_Lock;
+                    }
+                }
+            }
             size_t count = meshopt_simplifyWithAttributes(simplified.data(), topology.data(),
                 topology.size(), compact[0].position, compact.size(), sizeof(EMOVertex),
-                compact[0].normal, sizeof(EMOVertex), weights, 9, nullptr, target, error,
-                meshopt_SimplifyLockBorder | meshopt_SimplifyErrorAbsolute, &result.errorMeters);
+                compact[0].normal, sizeof(EMOVertex), weights, 9, locks.empty() ? nullptr : locks.data(),
+                target, error, flags, &result.errorMeters);
             if (count >= 3) { simplified.resize(count); topology.swap(simplified); }
             // Edge collapse can leave distinct but exactly collinear vertices.
             // Test delivered positions in Double, without an area threshold,

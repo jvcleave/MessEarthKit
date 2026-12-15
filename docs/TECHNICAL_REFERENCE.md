@@ -32,6 +32,7 @@ See [native dependencies](../ThirdParty/README.md) for provenance and recovery.
 | Save a source/model folder | `EarthCaptureStore` |
 | Check and write a standalone combined GLB | `EarthGLBExporter` |
 | Check and write standard or optimized USDZ | `EarthUSDZExporter` |
+| Write an experimental two-level offline package | [`EarthAssetExporter`](#export-an-offline-region-package) |
 | Convert a supported static GLB from its delivered bytes | `EarthStaticGLBUSDZConverter` |
 | Read this SDK's saved USDZ export into CPU values | `EarthUSDZExportReader` |
 
@@ -148,6 +149,179 @@ Repeating the same complete identity avoids walking the model catalog. A changed
 identity refreshes each model companion; cancellation leaves raw assets intact
 and a later call can finish annotation. This API does not change scene- or
 library-owned names in consuming applications.
+
+### Export an offline region package
+
+This experimental SDK API writes a `.messearth` package or a set of spatial
+areas from a ready prepared collection. The macOS example has no export
+command or viewer for this profile. GLB and USDZ export choices remain
+independent.
+
+```swift
+let exporter = EarthAssetExporter()
+let plan = try await exporter.preflight(
+    collection: prepared, selection: .all(),
+    overview: EarthMeshOptimizationProfile(triangleFraction: 0.5, maximumErrorMeters: 0.1),
+    overviewTextureDimension: 256
+)
+let asset = try await exporter.export(plan: plan, directoryURL: newPackageURL)
+```
+
+By default each selected model becomes one region with its original ID.
+A deliberate subset is allowed. Only a selection covering the whole source sets
+`coversEntireSource`. Empty selections and interrupted preparations fail.
+The full-detail page preserves the prepared positions, triangle order,
+UVs, colors, sidedness, sampler and base image samples. Only opaque unlit
+materials are supported. Normals are unused in this profile. The caller
+explicitly authorizes a simplified overview and a maximum image side
+between 1 and 1,024 pixels. Border protection and the error budget may
+keep additional triangles. Only overview images can be resized.
+
+Preflight encodes one model at a time, retaining fingerprints and a small
+catalog in the plan. Inspect `regionCount`, `overviewByteCount` (pages only),
+`outputByteCount` and `manifestSHA256` before export. The single-package
+profile requires each model to fit one page. Its source bytes and packed
+detail estimate must each fit 128 MiB. The encoded detail, combined overview
+and manifest face additional [format limits](../Packages/MessEarthAssetKit/README.md).
+Smaller preparation units may be necessary. Peak memory during import,
+optimization or texture decoding can exceed these file size limits.
+
+Use an existing writable parent outside the acquisition and preparation
+folders. Keep the source unchanged. Export regenerates both pages, checks
+them against preflight, verifies staged files and source hashes, then publishes
+the directory with an exclusive rename. Cancellation before publication
+discards staging. Existing destinations are never replaced. Failures propagate
+as SDK, codec export (`EarthAssetExportError`) or file errors.
+
+The standalone [MessEarthAssetKit package](../Packages/MessEarthAssetKit/README.md)
+documents the byte layout, bounded reading and reference fixture. The root
+SDK compiles the same sources as an internal dependency.
+
+#### Export spatial areas
+
+For smaller independent reads, pass a spatial profile and choose a new
+**extensionless directory** as the destination. The same staging, source
+verification and exclusive publication rules apply to the entire set.
+
+```swift
+let spatialPlan = try await exporter.preflight(
+    collection: prepared,
+    overview: EarthMeshOptimizationProfile(triangleFraction: 0.25, maximumErrorMeters: 4),
+    overviewTextureDimension: 64,
+    spatial: EarthAssetSpatialProfile()
+)
+let output = try await exporter.export(plan: spatialPlan, directoryURL: newAreasURL)
+```
+
+Each subdirectory, such as `Area-0001.messearth`, is an independent v1
+package. All use the same local origin. Open a child package with the standalone
+reader. The enclosing directory contains a measurement inventory, `areas.json`.
+Its version 1 records the selection's coverage, source digest, origin, spatial
+settings, area folders, manifest digests, bounds and byte counts. Each region
+identifies its prepared model and mesh indices. Counts distinguish input
+vertices, each level's vertices, triangles, draws, images, base RGBA8 bytes
+and estimated extra mip bytes. Mips are excluded from encoded size.
+
+- Inspect `selectedModelCount`, `packageCount` and `regionCount` on the plan.
+  `manifestSHA256` identifies the inventory for this mode. `outputByteCount`
+  includes the inventory, manifests and both levels. Only the full set can
+  claim complete source coverage when it has multiple packages.
+- Within each mesh the unlit profile shares vertices with bit-identical
+  positions, UVs and colors. Each mesh belongs to exactly one region. Bounds
+  can overlap. The writer splits at the median along the horizontal axis
+  with the widest spread of centers. For the same source and page settings,
+  region IDs remain stable across subsets. The ID is
+  `(modelID - 1) * 4096 + regionOrdinal` using one-based model IDs and
+  ordinals within each model. Area names can change with the selection
+  or budgets.
+- Defaults target a 96 m horizontal span and cap each page at 8 MiB. A whole
+  mesh may exceed the span. An indivisible mesh over the byte budget fails.
+  Each area permits 96 MiB of payload by default across both levels, excluding
+  its manifest. The combined overview stays within 64 MiB per area. Each
+  area permits 8,192 draw records across the two levels. The complete export
+  permits 4,096 regions and a 16 MiB inventory.
+- The importer still reads a prepared model at a time. Source bytes,
+  estimated vertex bytes, estimated index bytes and estimated decoded image
+  bytes each have a 128 MiB per-model limit. Spatial splitting takes place
+  after import. File size limits do not bound peak working memory.
+
+#### Export a complete distant view
+
+Use `preflightOverview` to build one small, deliberately approximate
+`.messearth` copy. Supply the complete, ready prepared collection that
+should be visible in the distance. If a coarser capture exists, select
+it explicitly. The writer keeps its own source identity, attribution and
+origin. It does not search for other captures or associate higher levels.
+For separate captures, check the requested footprint, actual geometry
+and geographic alignment before using them together.
+
+```swift
+let geometry = try EarthMeshOptimizationProfile(triangleFraction: 0.25, maximumErrorMeters: 4)
+let profile = try EarthAssetOverviewProfile(geometry: geometry)
+let distant = try await exporter.preflightOverview(collection: prepared, profile: profile)
+let package = try await exporter.export(plan: distant, directoryURL: newPackageURL)
+```
+
+Both pages of a region share simplified geometry. Each image comes directly
+from the original pixels. The default maximum side is 160 pixels for detail
+and 64 for overview. The source remains untouched. The manifest records
+`optimizedOverview` so readers can distinguish an approximate detail page.
+No material changes are permitted outside the opaque unlit profile.
+
+The simplifier can collapse across internal UV seams. It gives UVs a weight
+of 0.25, locks open edges across coincident positions and protects a triangle
+at each mesh extremum. It retains original vertex attributes at surviving
+vertices. Thin surfaces and texture islands can lose detail. The reported
+error is the optimizer's absolute error estimate relative to the chosen
+input. It does not bound image differences, displacement of every visible
+point or the error of a separate capture.
+
+Preflight targets 512 m horizontal regions and limits each page to 8 MiB.
+Defaults cap the entire package at 64 MiB including both levels and the
+manifest, 250,000 triangles per level and 32 regions. If a budget cannot be
+met, preflight fails without dropping meshes or weakening the error setting.
+Inspect `detailTriangleCount`, `detailTextureByteCount`, `largestPageByteCount`,
+`maximumReportedErrorMeters` and `outputByteCount` before publication.
+These byte counts exclude runtime mipmaps and GPU allocation overhead.
+
+### Add one higher-resolution neighborhood
+
+Pass the complete overview plan and a second prepared collection to the
+experimental two-source export. Select a point in local X and Z meters.
+
+```swift
+let mixed = try await exporter.exportNeighborhood(
+    overview: distant, detail: finerCollection, point: SIMD2(-310, -18),
+    directoryURL: newMixedPackageURL
+)
+```
+
+The collections need distinct source digests, matching geographic origins,
+matching request dimensions, capture metadata and a finer second request.
+The supported prepared layout has flat direct GLB placements and near-axis-
+aligned boxes in the local tangent plane, with vertical, east and north
+half axes. Select a point in the central 98% of a single coarse footprint along each axis.
+Each of its 4 by 4 finer cells must be present. Selection includes every
+stacked tile across model boundaries. The exporter rejects unsupported
+layouts or an empty selected tile before publication.
+
+The [version 2 package](../Packages/MessEarthAssetKit/README.md#version-2-neighborhood)
+keeps a complete distant view. One region pairs the reduced base column
+with the compacted native detail. The native triangles keep their positions
+and textures. A short vertical skirt along exposed outward edges reduces
+oblique cracks where the captures meet. It extends down by half the
+finer request error, repeats the edge texels and stays in the same draw.
+The exporter matches boundary edges by position within each mesh across
+UV splits. It tests a band 1% of the smaller column half extent and an
+axis deviation of at most a tenth of that band. This rule assumes near-axis-
+aligned tiles. The skirt does not repair gaps inside either source or
+guarantee a watertight join at arbitrary angles and heights.
+
+The exporter validates the staged pages
+and enforces 128 MiB including the manifest and 8,192 combined draws.
+The original overview plan's size and triangle estimates apply to the
+base alone. This is a resident experiment. Consumers should inspect
+transitions for differences in surface shape and source tile coverage.
 
 ### Export a standalone GLB
 
@@ -991,6 +1165,20 @@ safety, credential privacy and request-counter lifecycles. See
 [SDK tests](../Tests/MessEarthKitTests/) and the
 [native preparation reference](NATIVE_PREPARATION.md#verification-and-limits)
 for detailed cases and native-decoder coverage limits.
+
+For an [optimized distant copy](#export-a-complete-distant-view), use
+`--export-earth-overview prepared-folder new.messearth 0.25 4 64 160`.
+The four trailing values specify the triangle fraction, maximum reported
+error in meters, overview image side and detail image side.
+For the two-source experiment use
+`--export-earth-neighborhood base-folder finer-folder new.messearth local-x local-z`.
+The experiment uses those same four overview settings.
+
+For offline spatial export, pass `--export-earth-areas prepared-folder new-folder
+triangle-fraction error-meters overview-image-side` to the probe. It exports
+all models using the [spatial defaults](#export-spatial-areas), reports progress
+on standard error and writes counts, sizes, elapsed times and the inventory
+digest as JSON on standard output.
 
 The probe uses the bundled reference by default or accepts a local GLB/tileset
 path. JSON output includes source bytes, meshes, triangles, local bounds,

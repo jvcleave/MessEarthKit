@@ -96,7 +96,17 @@ public actor EarthCaptureImporter
 
     private func importSource(fileURL: URL, suppliedFiles: [URL: Data]?) throws -> EarthCapture
     {
-        let graph = try readGraph(fileURL: fileURL, suppliedFiles: suppliedFiles, plansSections: false)
+        try importTiles(fileURL: fileURL, suppliedFiles: suppliedFiles, trackTiles: false).capture
+    }
+
+    /// Keep a range for every GLB placement, including degenerate-only tiles.
+    func importTiles(
+        fileURL: URL,
+        suppliedFiles: [URL: Data]? = nil,
+        trackTiles: Bool = true
+    ) throws -> (capture: EarthCapture, ranges: [Range<Int>])
+    {
+        let graph = try readGraph(fileURL: fileURL, suppliedFiles: suppliedFiles, plansSections: false, trackTiles: trackTiles)
         let assembly = graph.assembly
         guard let firstVertex = assembly.meshes.first?.vertices.first
         else { throw EarthImportError.invalidContent("The capture has no usable geometry.") }
@@ -111,7 +121,7 @@ public actor EarthCaptureImporter
                 maximum = simd_max(maximum, vertex.position)
             }
         }
-        return EarthCapture(
+        let capture = EarthCapture(
             name: assembly.identity?.locationName ?? fileURL.deletingPathExtension().lastPathComponent,
             meshes: assembly.meshes,
             materials: assembly.materials,
@@ -125,9 +135,10 @@ public actor EarthCaptureImporter
             omittedDegenerateTriangleCount: assembly.omittedDegenerateTriangleCount,
             identity: assembly.identity
         )
+        return (capture, assembly.tileMeshRanges ?? [])
     }
 
-    private func readGraph(fileURL: URL, suppliedFiles: [URL: Data]?, plansSections: Bool) throws -> (assembly: EarthImportAssembly, origin: EarthGeographicOrigin?, incompleteReason: String?, preparationProfile: EarthPreparationProfile?)
+    private func readGraph(fileURL: URL, suppliedFiles: [URL: Data]?, plansSections: Bool, trackTiles: Bool = false) throws -> (assembly: EarthImportAssembly, origin: EarthGeographicOrigin?, incompleteReason: String?, preparationProfile: EarthPreparationProfile?)
     {
         try Task.checkCancellation()
         guard fileURL.isFileURL,
@@ -139,6 +150,7 @@ public actor EarthCaptureImporter
         let sourceURL = fileURL.standardizedFileURL.resolvingSymlinksInPath()
         let directory = fileURL.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath()
         var assembly = EarthImportAssembly(suppliedFiles: suppliedFiles)
+        if trackTiles { assembly.tileMeshRanges = [] }
         assembly.plansSections = plansSections
         let data = try readSource(fileURL: sourceURL, rootDirectory: directory, assembly: &assembly)
         let origin: EarthGeographicOrigin?
@@ -220,7 +232,9 @@ public actor EarthCaptureImporter
                         }
                         // 3D Tiles converts glTF's Y-up coordinates to tile Z-up before applying tile transforms.
                         let gltfToTile = simd_double4x4(columns: (SIMD4(1, 0, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0, -1, 0, 0), SIMD4(0, 0, 0, 1)))
+                        let first = assembly.meshes.count
                         try appendGLB(data: data, transform: earthToLocal * transform * gltfToTile, allowsDegenerateOnlyScene: true, assembly: &assembly)
+                        assembly.tileMeshRanges?.append(first ..< assembly.meshes.count)
                     case "json":
                         guard activeFiles.insert(url).inserted
                         else { throw EarthImportError.invalidContent("External tileset references form a cycle.") }
@@ -337,4 +351,5 @@ private struct EarthImportAssembly
     var omittedDegenerateTriangleCount = 0
     var plansSections = false
     var plannedTiles: [EarthCollectionTile] = []
+    var tileMeshRanges: [Range<Int>]?
 }

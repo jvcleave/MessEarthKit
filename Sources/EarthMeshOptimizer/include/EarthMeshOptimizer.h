@@ -15,7 +15,7 @@ typedef struct {
 } EMOResult;
 EMOResult EMOOptimize(const EMOVertex *vertices, size_t vertexCount,
     const uint32_t *indices, size_t indexCount, float triangleFraction,
-    float maximumErrorMeters, int preservesTriangleOrder);
+    float maximumErrorMeters, int preservesTriangleOrder, int overviewCopy);
 void EMORelease(EMOResult result);
 #ifdef __cplusplus
 }

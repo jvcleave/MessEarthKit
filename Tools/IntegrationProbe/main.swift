@@ -4,6 +4,78 @@ import MessEarthKit
 
 do
 {
+    let option = CommandLine.arguments.dropFirst().first
+    if option == "--export-earth-neighborhood"
+    {
+        let arguments = CommandLine.arguments
+        guard arguments.count == 7, let x = Double(arguments[5]), let z = Double(arguments[6])
+        else { throw EarthImportError.invalidContent("Expected preview-folder detail-folder new.messearth local-x local-z") }
+        let base = try await EarthPreparedCollection.open(directoryURL: URL(fileURLWithPath: arguments[2], isDirectory: true))
+        let detail = try await EarthPreparedCollection.open(directoryURL: URL(fileURLWithPath: arguments[3], isDirectory: true))
+        let exporter = EarthAssetExporter()
+        let profile = try EarthAssetOverviewProfile(geometry: EarthMeshOptimizationProfile(triangleFraction: 0.25, maximumErrorMeters: 4))
+        let plan = try await exporter.preflightOverview(collection: base, profile: profile)
+        let folder = try await exporter.exportNeighborhood(
+            overview: plan,
+            detail: detail,
+            point: SIMD2(x, z),
+            directoryURL: URL(fileURLWithPath: arguments[4], isDirectory: true)
+        )
+        print(folder.path)
+        exit(0)
+    }
+    if option == "--export-earth-areas" || option == "--export-earth-overview"
+    {
+        let arguments = CommandLine.arguments
+        let isOverview = option == "--export-earth-overview"
+        guard arguments.count == (isOverview ? 8 : 7), let fraction = Float(arguments[4]), let error = Float(arguments[5]), let side = Int(arguments[6])
+        else
+        {
+            throw EarthImportError.invalidContent(isOverview
+                ? "Usage: --export-earth-overview prepared-folder new.messearth triangle-fraction error-meters overview-image-side detail-image-side"
+                : "Usage: --export-earth-areas prepared-folder new-folder triangle-fraction error-meters overview-image-side")
+        }
+        let collection = try await EarthPreparedCollection.open(directoryURL: URL(fileURLWithPath: arguments[2], isDirectory: true))
+        let exporter = EarthAssetExporter()
+        let progress: @Sendable (EarthAssetExporter.Progress) -> Void = { value in
+            let line = "\(value.phase) \(value.completedModels)/\(value.totalModels)\n"
+            FileHandle.standardError.write(Data(line.utf8))
+        }
+        let start = ContinuousClock.now
+        let geometry = try EarthMeshOptimizationProfile(triangleFraction: fraction, maximumErrorMeters: error)
+        let plan: EarthAssetExportPlan
+        if isOverview
+        {
+            guard let detail = Int(arguments[7]) else { throw EarthAssetExportError.invalidOverview }
+            let profile = try EarthAssetOverviewProfile(geometry: geometry, detailTextureDimension: detail, overviewTextureDimension: side)
+            plan = try await exporter.preflightOverview(collection: collection, profile: profile, progress: progress)
+        }
+        else
+        {
+            plan = try await exporter.preflight(
+                collection: collection,
+                overview: geometry,
+                overviewTextureDimension: side,
+                spatial: EarthAssetSpatialProfile(),
+                progress: progress
+            )
+        }
+        let ready = ContinuousClock.now
+        _ = try await exporter.export(plan: plan, directoryURL: URL(fileURLWithPath: arguments[3], isDirectory: true), progress: progress)
+        func seconds(_ duration: Duration) -> Double
+        { Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18 }
+        let report: [String: Any] = [
+            "models": plan.selectedModelCount, "areas": plan.packageCount, "regions": plan.regionCount,
+            "coversEntireSource": plan.coversEntireSource, "bytes": plan.outputByteCount,
+            "overviewBytes": plan.overviewByteCount, isOverview ? "manifestSHA256" : "inventorySHA256": plan.manifestSHA256,
+            "detailTriangles": plan.detailTriangleCount, "detailTextureBytes": plan.detailTextureByteCount,
+            "largestPageBytes": plan.largestPageByteCount, "maximumReportedErrorMeters": plan.maximumReportedErrorMeters,
+            "preflightSeconds": seconds(start.duration(to: ready)), "publicationSeconds": seconds(ready.duration(to: .now)),
+        ]
+        let data = try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
+        print(String(decoding: data, as: UTF8.self))
+        exit(0)
+    }
     let capture: EarthCapture
     var savedRoot: URL?
     if CommandLine.arguments.dropFirst().first == "--capture"
