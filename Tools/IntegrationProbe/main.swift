@@ -5,6 +5,18 @@ import MessEarthKit
 do
 {
     let option = CommandLine.arguments.dropFirst().first
+    if option == "--export-earth-city"
+    {
+        let arguments = CommandLine.arguments
+        guard arguments.count == 4 else { throw EarthImportError.invalidContent("Expected prepared-folder new.messearth") }
+        let collection = try await EarthPreparedCollection.open(directoryURL: URL(fileURLWithPath: arguments[2], isDirectory: true))
+        let folder = try await EarthAssetExporter().exportCity(
+            collection: collection,
+            directoryURL: URL(fileURLWithPath: arguments[3], isDirectory: true)
+        )
+        print(folder.path)
+        exit(0)
+    }
     if option == "--export-earth-neighborhood"
     {
         let arguments = CommandLine.arguments

@@ -1,6 +1,6 @@
 # MessEarthAssetKit
 
-A standalone Swift package for reading and writing versions 1 and 2 of the
+A standalone Swift package for reading and writing versions 1, 2 and 3 of the
 experimental `.messearth` directory format. It needs Swift 6.2 and macOS 15.6 or later.
 It uses Foundation and CryptoKit and has no package dependencies. The library
 works with bytes. The host controls authorization, storage and resource lifetime.
@@ -36,6 +36,7 @@ func readDetail(
     catalog: EarthAssetCatalog, id: Int,
     read: (String, Int) throws -> Data
 ) throws -> EarthAssetPage {
+    guard catalog.packs.isEmpty else { throw EarthAssetError.unsupportedFormat }
     let file = try catalog.region(id).detail
     let data = try read(file.name, file.byteCount)
     return try catalog.decode(data, regionID: id, level: .detail)
@@ -46,14 +47,15 @@ The verified page keeps its bytes alive. Each draw's vertex, index and pixel
 ranges are relative to the start of the data buffer. Use them inside
 `page.bytes.withUnsafeBytes`, or add `page.bytes.startIndex` when indexing a
 Data slice. A region's detail replaces its overview for the same coverage.
-The two levels have no dependency on any other page. A host can release a page
+Each level decodes independently. A host can release a page
 after it finishes using the ranges.
 
 ## Manifest and index
 
 `manifest.json` is UTF-8 JSON. Version 1 requires the `opaque-unlit-rgba8`
 profile. Version 2 requires `opaque-unlit-neighborhood-rgba8` and the
-`neighborhood` record described below. Both use the same binary page layout. The complete schema is defined by
+`neighborhood` record described below. Version 3 uses `opaque-unlit-city-rgba8`.
+All three use the same binary page layout. The complete schema is defined by
 [`EarthAssetCatalog.Manifest`](Sources/MessEarthAssetKit/EarthAssetCatalog.swift).
 The SHA-256 of the exact manifest bytes identifies the package including all
 payload descriptors. Supply a previously trusted digest when reopening an asset.
@@ -72,7 +74,7 @@ trust decision by the host.
   be sparse. Every `parentID` is zero. Ordinary region bounds contain both
   levels and equal the extrema of detail vertices. The catalog computes the union.
 - Each region has `overview` and `detail` descriptors containing the exact
-  basename, byte count and lowercase SHA-256. The only valid payload names
+  basename, byte count and lowercase SHA-256. In versions 1 and 2 the only valid payload names
   are `overview-<id>.bin` and `detail-<id>.bin` with decimal IDs.
 - The optional `optimizedOverview` record identifies a complete, approximate
   copy. It contains a positive `sourceTriangleCount` and a
@@ -116,6 +118,38 @@ bound surface displacement between captures. Silhouettes may differ.
 | Individual page | 128 MiB |
 | Draws per page | 65,536 |
 | Maximum side of overview and detail images | 1,024 and 16,384 pixels respectively |
+
+### Version 3 city
+
+A city covers one complete source. Each region includes an `intermediate`
+record with `distant` and `medium` descriptors. The `detail` descriptor
+identifies the native surface. All four pages must have identical bounds
+and mesh IDs in the same order. The city profile disallows the two-source
+`neighborhood` and the approximate `optimizedOverview` flags.
+
+Overview pages are individual `overview-<id>.bin` files with 64-pixel image
+limits. Their sum is limited to 320 MiB. Each page at any level is limited
+to 8 MiB. Distant, medium and native use the EAR1 detail header, with
+image limits of 128, 256 and 16,384 pixels respectively. Their descriptor
+names are logical identifiers. Only the pack names refer to files on disk.
+
+Walk regions in manifest order and concatenate distant, medium and native
+bytes for each region. Start at `levels-0.bin`, moving to the next numbered
+pack when the next whole page would exceed 64 MiB. No padding is permitted.
+There are at most 96 packs. Validate pack sizes before use. The catalog
+derives every byte range from this ordering, including ranges that cross
+from one region to the next within a pack.
+
+```swift
+func readCityPage(
+    _ catalog: EarthAssetCatalog, id: Int, level: EarthAssetCatalog.Refinement,
+    read: (String, Range<Int>) throws -> Data
+) throws -> EarthAssetPage {
+    let slice = try catalog.slice(id, level: level)
+    let bytes = try read(catalog.packs[slice.pack].name, slice.range)
+    return try catalog.decode(bytes, regionID: id, refinement: level)
+}
+```
 
 ## Packed pages
 

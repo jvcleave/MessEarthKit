@@ -87,6 +87,21 @@ public actor EarthAssetExporter
         catch is EarthAssetError { throw EarthAssetExportError.invalidDelivery }
     }
 
+    /// Export one complete prepared collection with three independently
+    /// simplified copies and the original full-resolution spatial pages.
+    public func exportCity(
+        collection: EarthPreparedCollection,
+        directoryURL: URL,
+        progress: @Sendable (Progress) -> Void = { _ in }
+    ) async throws -> URL
+    {
+        guard !isWorking else { throw EarthCaptureError.alreadyCapturing }
+        isWorking = true
+        defer { isWorking = false }
+        do { return try await EarthAssetCity(collection: collection).export(directoryURL: directoryURL, progress: progress) }
+        catch is EarthAssetError { throw EarthAssetExportError.invalidDelivery }
+    }
+
     private func makePlan(
         collection: EarthPreparedCollection,
         selection: EarthModelSelection,
@@ -329,7 +344,7 @@ public actor EarthAssetExporter
         return index
     }
 
-    private static func regionID(_ modelID: Int, ordinal: Int, partitioned: Bool) throws -> Int
+    static func regionID(_ modelID: Int, ordinal: Int, partitioned: Bool) throws -> Int
     {
         guard modelID > 0, UInt32(exactly: modelID) != nil else { throw EarthAssetExportError.capacityExceeded }
         guard partitioned else { return modelID }

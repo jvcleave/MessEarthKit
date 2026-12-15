@@ -27,8 +27,8 @@ public struct EarthAssetBounds: Codable, Sendable, Equatable
     }
 }
 
-/// A flat two-level tree. Every region belongs to root zero and has exactly
-/// one independently addressable page at each level. No paths come from clients.
+/// Regions belong to root zero. File names and archive ranges are derived
+/// from validated region identifiers and page lengths.
 public struct EarthAssetCatalog: Sendable
 {
     public static let maximumManifestBytes = 4 * 1024 * 1024
@@ -59,6 +59,64 @@ public struct EarthAssetCatalog: Sendable
         }
     }
 
+    public static let maximumPackBytes = 64 * 1024 * 1024
+    public static let maximumCityBaseBytes = 320 * 1024 * 1024
+    public static let maximumCityPageBytes = 8 * 1024 * 1024
+
+    /// All refinements use the full-bounds EAR1 detail layout. The native
+    /// page is byte-identical to the corresponding spatial export.
+    public enum Refinement: Int, CaseIterable, Sendable
+    {
+        case distant, medium, native
+
+        public var textureLimit: Int
+        {
+            switch self
+            {
+                case .distant: 128
+                case .medium: 256
+                case .native: 16384
+            }
+        }
+    }
+
+    public struct Intermediate: Codable, Sendable
+    {
+        public let distant: File
+        public let medium: File
+
+        public init(id: Int, distant: Data, medium: Data)
+        {
+            self.distant = File(name: "distant-\(id).bin", bytes: distant)
+            self.medium = File(name: "medium-\(id).bin", bytes: medium)
+        }
+    }
+
+    public struct Slice: Sendable
+    {
+        public let regionID: Int
+        public let level: Refinement
+        public let pack: Int
+        public let range: Range<Int>
+        public let file: File
+    }
+
+    public struct Pack: Sendable
+    {
+        public let name: String
+        public fileprivate(set) var pages: [Slice] = []
+        public var byteCount: Int { pages.last?.range.upperBound ?? 0 }
+    }
+
+    public let packs: [Pack]
+    private let refinements: [Int: [Slice]]
+
+    public func slice(_ id: Int, level: Refinement) throws -> Slice
+    {
+        guard let pages = refinements[id] else { throw EarthAssetError.invalidIndex }
+        return pages[level.rawValue]
+    }
+
     public struct Region: Codable, Sendable, Identifiable
     {
         public let id: Int
@@ -68,10 +126,12 @@ public struct EarthAssetCatalog: Sendable
         public let overviewErrorMeters: Float
         public let overview: File
         public let detail: File
+        public let intermediate: Intermediate?
 
-        public init(id: Int, bounds: EarthAssetBounds, sourceSHA256: String, overviewErrorMeters: Float, overview: Data, detail: Data)
+        public init(id: Int, bounds: EarthAssetBounds, sourceSHA256: String, overviewErrorMeters: Float, overview: Data, detail: Data, intermediate: Intermediate? = nil)
         {
             self.id = id
+            self.intermediate = intermediate
             parentID = 0
             self.bounds = bounds
             self.sourceSHA256 = sourceSHA256
@@ -165,9 +225,10 @@ public struct EarthAssetCatalog: Sendable
         neighborhood: Neighborhood? = nil
     ) throws -> Data
     {
+        let city = regions.first?.intermediate != nil
         let manifest = Manifest(
-            version: neighborhood == nil ? 1 : 2,
-            profile: neighborhood == nil ? "opaque-unlit-rgba8" : "opaque-unlit-neighborhood-rgba8",
+            version: city ? 3 : (neighborhood == nil ? 1 : 2),
+            profile: city ? "opaque-unlit-city-rgba8" : (neighborhood == nil ? "opaque-unlit-rgba8" : "opaque-unlit-neighborhood-rgba8"),
             sourceSHA256: sourceSHA256,
             coversEntireSource: coversEntireSource,
             origin: origin,
@@ -196,6 +257,9 @@ public struct EarthAssetCatalog: Sendable
         switch (manifest.version, manifest.profile, manifest.neighborhood)
         {
             case (1, "opaque-unlit-rgba8", nil): break
+            case (3, "opaque-unlit-city-rgba8", nil):
+                guard manifest.coversEntireSource, manifest.optimizedOverview == nil,
+                      manifest.overviewTextureDimension == 64 else { throw EarthAssetError.invalidIndex }
             case let (2, "opaque-unlit-neighborhood-rgba8", pair?):
                 guard manifest.optimizedOverview != nil, Self.isDigest(pair.detailSourceSHA256),
                       pair.detailSourceSHA256 != manifest.sourceSHA256,
@@ -230,6 +294,9 @@ public struct EarthAssetCatalog: Sendable
         }
 
         var lookup: [Int: Int] = [:]
+        var archives: [Pack] = []
+        var slices: [Int: [Slice]] = [:]
+        let city = manifest.version == 3
         var bytes = 0
         var minimum = first.bounds.minimum
         var maximum = first.bounds.maximum
@@ -243,13 +310,37 @@ public struct EarthAssetCatalog: Sendable
             try region.overview.validate(name: "overview-\(region.id).bin")
             try region.detail.validate(name: "detail-\(region.id).bin")
             bytes += region.overview.byteCount
-            guard bytes <= Self.maximumOverviewBytes else { throw EarthAssetError.capacityExceeded }
+            guard bytes <= (city ? Self.maximumCityBaseBytes : Self.maximumOverviewBytes)
+            else { throw EarthAssetError.capacityExceeded }
+            guard (region.intermediate != nil) == city else { throw EarthAssetError.invalidIndex }
+            if let middle = region.intermediate
+            {
+                try middle.distant.validate(name: "distant-\(region.id).bin")
+                try middle.medium.validate(name: "medium-\(region.id).bin")
+                guard region.overview.byteCount <= Self.maximumCityPageBytes else { throw EarthAssetError.capacityExceeded }
+                for (level, file) in zip(Refinement.allCases, [middle.distant, middle.medium, region.detail])
+                {
+                    guard file.byteCount <= Self.maximumCityPageBytes else { throw EarthAssetError.capacityExceeded }
+                    if archives.isEmpty || (archives.last?.byteCount ?? 0) + file.byteCount > Self.maximumPackBytes
+                    {
+                        guard archives.count < 96 else { throw EarthAssetError.capacityExceeded }
+                        archives.append(Pack(name: "levels-\(archives.count).bin"))
+                    }
+                    let index = archives.count - 1
+                    let start = archives[index].byteCount
+                    let slice = Slice(regionID: region.id, level: level, pack: index, range: start ..< start + file.byteCount, file: file)
+                    archives[index].pages.append(slice)
+                    slices[region.id, default: []].append(slice)
+                }
+            }
             for axis in 0 ..< 3
             {
                 minimum[axis] = min(minimum[axis], region.bounds.minimum[axis])
                 maximum[axis] = max(maximum[axis], region.bounds.maximum[axis])
             }
         }
+        packs = archives
+        refinements = slices
         indices = lookup
         bounds = EarthAssetBounds(minimum: minimum, maximum: maximum)
         overviewByteCount = bytes
@@ -261,7 +352,15 @@ public struct EarthAssetCatalog: Sendable
         return manifest.regions[index]
     }
 
-    /// The caller reads only the named, bounded file for this region and level.
+    public func decode(_ bytes: Data, regionID: Int, refinement: Refinement) throws -> EarthAssetPage
+    {
+        try Task.checkCancellation()
+        let file = try slice(regionID, level: refinement).file
+        guard bytes.count == file.byteCount, Self.digest(bytes) == file.sha256 else { throw EarthAssetError.integrityMismatch }
+        return try EarthAssetPage(bytes: bytes, region: region(regionID), level: .detail, maximumDimension: refinement.textureLimit)
+    }
+
+    /// For city detail, read the native slice of the corresponding pack.
     public func decode(_ bytes: Data, regionID: Int, level: Level) throws -> EarthAssetPage
     {
         try Task.checkCancellation()
@@ -283,7 +382,8 @@ public struct EarthAssetCatalog: Sendable
             bytes: bytes,
             region: region,
             level: level,
-            maximumDimension: level == .overview ? manifest.overviewTextureDimension : limit
+            maximumDimension: level == .overview ? manifest.overviewTextureDimension : limit,
+            exactBounds: region.intermediate == nil ? nil : region.bounds
         )
     }
 

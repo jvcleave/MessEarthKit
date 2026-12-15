@@ -32,7 +32,7 @@ See [native dependencies](../ThirdParty/README.md) for provenance and recovery.
 | Save a source/model folder | `EarthCaptureStore` |
 | Check and write a standalone combined GLB | `EarthGLBExporter` |
 | Check and write standard or optimized USDZ | `EarthUSDZExporter` |
-| Write an experimental two-level offline package | [`EarthAssetExporter`](#export-an-offline-region-package) |
+| Write an experimental offline region package | [`EarthAssetExporter`](#export-an-offline-region-package) |
 | Convert a supported static GLB from its delivered bytes | `EarthStaticGLBUSDZConverter` |
 | Read this SDK's saved USDZ export into CPU values | `EarthUSDZExportReader` |
 
@@ -322,6 +322,39 @@ and enforces 128 MiB including the manifest and 8,192 combined draws.
 The original overview plan's size and triangle estimates apply to the
 base alone. This is a resident experiment. Consumers should inspect
 transitions for differences in surface shape and source tile coverage.
+
+### Export a complete city from one capture
+
+Use a complete, ready prepared collection with opaque unlit surfaces. Supply
+a new directory outside the source. The SDK stages the export, reads back
+every page, rechecks the source and publishes the directory atomically.
+
+```swift
+let city = try await EarthAssetExporter().exportCity(
+    collection: prepared,
+    directoryURL: outputURL
+)
+```
+
+The integration probe accepts `--export-earth-city <prepared-folder> <new.messearth>`.
+This path partitions the native surfaces once with the default spatial
+profile. Each region has four interchangeable levels from the same capture.
+
+| Level | Target triangles | Error limit | Image side limit |
+| --- | ---: | ---: | ---: |
+| Native | Original topology | No simplification | Source size |
+| Medium | 65% | 0.4 m | 256 px |
+| Distant | 35% | 1.25 m | 128 px |
+| Overview | 15% | 3 m | 64 px |
+
+Each reduced copy starts from the native mesh and original pixels. The
+simplifier uses the full UV weight, preserves borders and spatial extrema
+and disables permissive seam crossing. Small islands and open boundaries
+can keep many more triangles than the target. Native pages retain the
+spatial writer's exact vertex compaction, indices, UVs and decoded pixels.
+The exporter accepts up to 8,192 source draws. See the
+[version 3 reader contract](../Packages/MessEarthAssetKit/README.md#version-3-city)
+for byte limits, packing order and random access.
 
 ### Export a standalone GLB
 

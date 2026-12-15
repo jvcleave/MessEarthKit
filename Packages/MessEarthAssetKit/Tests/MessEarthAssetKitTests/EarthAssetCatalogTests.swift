@@ -179,6 +179,53 @@ private struct ReferencePackage
     #expect(throws: EarthAssetError.invalidPage) { try source.page(shrunk, 1, .overview) }
 }
 
+@Test func cityRangesPreserveRegionIdentityAndRejectIncompleteCoverage() throws
+{
+    var source = try ReferencePackage()
+    let original = try EarthAssetCatalog(manifestData: source.manifest())
+    var regions: [EarthAssetCatalog.Region] = []
+    var packed = Data()
+    for entry in original.manifest.regions
+    {
+        let base = try source.page(original, entry.id, .overview).bytes
+        let detail = try source.page(original, entry.id, .detail).bytes
+        regions.append(.init(
+            id: entry.id,
+            bounds: entry.bounds,
+            sourceSHA256: entry.sourceSHA256,
+            overviewErrorMeters: 0,
+            overview: base,
+            detail: detail,
+            intermediate: .init(id: entry.id, distant: detail, medium: detail)
+        ))
+        for _ in 0 ..< 3 { packed.append(detail) }
+    }
+    func make(_ records: [EarthAssetCatalog.Region]) throws -> EarthAssetCatalog
+    {
+        let bytes = try EarthAssetCatalog.encode(
+            sourceSHA256: original.manifest.sourceSHA256,
+            coversEntireSource: true,
+            origin: original.manifest.origin,
+            attributions: [],
+            overviewTriangleFraction: 0.5,
+            maximumErrorMeters: 1,
+            overviewTextureDimension: 64,
+            regions: records
+        )
+        return try EarthAssetCatalog(manifestData: bytes)
+    }
+    let catalog = try make(regions)
+    #expect(catalog.manifest.version == 3)
+    #expect(catalog.packs.count == 1)
+    #expect(catalog.packs.first?.byteCount == packed.count)
+    let page = try catalog.slice(2, level: .medium)
+    let bytes = packed.subdata(in: page.range)
+    _ = try catalog.decode(bytes, regionID: 2, refinement: .medium)
+    #expect(throws: EarthAssetError.integrityMismatch) { try catalog.decode(bytes, regionID: 1, refinement: .medium) }
+    #expect(throws: EarthAssetError.invalidIndex) { try make([regions[0], original.manifest.regions[1]]) }
+    #expect(throws: EarthAssetError.invalidIndex) { try original.slice(1, level: .native) }
+}
+
 @Test func structuralValidationAlsoRunsOnCorrectlyHashedData() throws
 {
     var source = try ReferencePackage()

@@ -61,14 +61,14 @@ EMOResult EMOOptimize(const EMOVertex *vertices, size_t vertexCount,
         if (!preservesTriangleOrder && fraction < 1 && error > 0) {
             size_t target = std::max(size_t(3), size_t(double(indexCount / 3) * fraction) * 3);
             std::vector<unsigned int> simplified(indexCount);
-            const float uvWeight = overviewCopy ? 0.25f : 10.f;
+            const float uvWeight = overviewCopy == 1 ? 0.25f : 10.f;
             const float weights[9] = {1, 1, 1, uvWeight, uvWeight, 1, 1, 1, 1};
             unsigned int flags = meshopt_SimplifyLockBorder | meshopt_SimplifyErrorAbsolute;
             std::vector<unsigned char> locks;
             if (overviewCopy) {
-                // A distant copy may collapse across interior UV seams. Keep open
-                // edges locked and retain each mesh's actual six spatial extrema.
-                flags |= meshopt_SimplifyPermissive;
+                // Only the independent preview permits crossing UV seams.
+                // City levels share the native boundaries and texture islands.
+                if (overviewCopy == 1) flags |= meshopt_SimplifyPermissive;
                 locks.resize(unique, 0);
                 lockOpenEdges(compact, topology, locks);
                 for (int axis = 0; axis < 3; ++axis) {

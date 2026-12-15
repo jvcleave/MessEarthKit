@@ -112,6 +112,44 @@ private func adjacentBlocks(_ parent: URL, blended: Bool = false) async throws -
     { try FileManager.default.copyItem(at: result, to: URL(fileURLWithPath: path)) }
 }
 
+@Test func earthAssetCityPacksAllLevelsAndPreservesNativeGeometry() async throws
+{
+    let parent = try preparationParent()
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let collection = try await adjacentBlocks(parent)
+    let destination = parent.appendingPathComponent("Blocks.messearth")
+    let exporter = EarthAssetExporter()
+    let root = try await exporter.exportCity(collection: collection, directoryURL: destination)
+    let manifest = try Data(contentsOf: root.appendingPathComponent(EarthAssetCatalog.manifestName))
+    let catalog = try EarthAssetCatalog(manifestData: manifest)
+    #expect(catalog.manifest.version == 3)
+    #expect(catalog.manifest.regions.count == 2)
+    for (index, region) in catalog.manifest.regions.enumerated()
+    {
+        let capture = try await collection.importModel(id: index + 1)
+        let overview = try Data(contentsOf: root.appendingPathComponent(region.overview.name))
+        let base = try catalog.decode(overview, regionID: region.id, level: .overview)
+        #expect(base.draws.map(\.meshID) == capture.meshes.map(\.id))
+        for level in EarthAssetCatalog.Refinement.allCases
+        {
+            let slice = try catalog.slice(region.id, level: level)
+            let pack = try Data(contentsOf: root.appendingPathComponent(catalog.packs[slice.pack].name))
+            let page = try catalog.decode(pack.subdata(in: slice.range), regionID: region.id, refinement: level)
+            #expect(page.draws.map(\.meshID) == base.draws.map(\.meshID))
+            if level == .native
+            {
+                for (draw, mesh) in zip(page.draws, capture.meshes)
+                {
+                    let indices = page.bytes.subdata(in: draw.indices).withUnsafeBytes { Array($0.bindMemory(to: UInt32.self)) }
+                    #expect(indices == (try EarthAssetPartition.compact(mesh)).triangleIndices)
+                }
+            }
+        }
+    }
+    await #expect(throws: EarthPreparationError.invalidDestination)
+    { try await exporter.exportCity(collection: collection, directoryURL: destination) }
+}
+
 @Test func earthAssetCancellationSourceChangeAndDestinationSafety() async throws
 {
     let parent = try preparationParent()
