@@ -457,11 +457,9 @@ actor EarthAppFiles
         return try exportFileURL(projectID: projectID, record: record)
     }
 
-    /// Resolve exact saved identities, including a later history rename. Read
-    /// tokens prevent project/output mutation until the copy worker settles.
-    func collectExports(_ entries: [EarthExportQueueEntry], to parent: URL, progress: @escaping @Sendable (Int, Int) -> Void) async throws -> URL
+    func externalExportFolder(_ parent: URL) throws -> EarthFileAccess
     {
-        guard !entries.isEmpty, !isMovingStorage, !storageWasMoved,
+        guard !isMovingStorage, !storageWasMoved,
               parent.isFileURL, !parent.pathComponents.contains("..")
         else { throw EarthAppFilesError.invalidLocation }
         let access = EarthFileAccess(url: parent, isDirectory: true, scopedURL: parent)
@@ -470,6 +468,16 @@ actor EarthAppFiles
               !resolved.pathComponents.map({ $0.lowercased() }).starts(with: storageRootURL.resolvingSymlinksInPath().pathComponents.map { $0.lowercased() }),
               FileManager.default.isWritableFile(atPath: parent.path)
         else { throw EarthAppFilesError.invalidLocation }
+        return access
+    }
+
+    /// Resolve exact saved identities, including a later history rename. Read
+    /// tokens prevent project/output mutation until the copy worker settles.
+    func collectExports(_ entries: [EarthExportQueueEntry], to parent: URL, progress: @escaping @Sendable (Int, Int) -> Void) async throws -> URL
+    {
+        guard !entries.isEmpty else { throw EarthAppFilesError.invalidLocation }
+        let access = try externalExportFolder(parent)
+        let resolved = access.url.resolvingSymlinksInPath()
         defer { withExtendedLifetime(access) {} }
         let items = try entries.map
         { entry in
@@ -481,8 +489,12 @@ actor EarthAppFiles
         { copies in try await EarthExportCollection.copy(files: copies, to: resolved, progress: progress) }
     }
 
-    func shareExports(_ items: [EarthShareItem], zipped: Bool, progress: @escaping @Sendable (Int, Int) -> Void,
-                      present: @escaping @Sendable ([URL]) async throws -> Void) async throws
+    func shareExports(
+        _ items: [EarthShareItem],
+        zipped: Bool,
+        progress: @escaping @Sendable (Int, Int) -> Void,
+        present: @escaping @Sendable ([URL]) async throws -> Void
+    ) async throws
     {
         try await withExportFiles(items, companions: zipped)
         { files in
@@ -508,8 +520,11 @@ actor EarthAppFiles
         }
     }
 
-    private func withExportFiles<Result: Sendable>(_ items: [EarthShareItem], companions: Bool,
-                                                  operation: @Sendable ([EarthExportCollectionFile]) async throws -> Result) async throws -> Result
+    private func withExportFiles<Result: Sendable>(
+        _ items: [EarthShareItem],
+        companions: Bool,
+        operation: @Sendable ([EarthExportCollectionFile]) async throws -> Result
+    ) async throws -> Result
     {
         guard !items.isEmpty, !isMovingStorage, !storageWasMoved else { throw EarthAppFilesError.invalidLocation }
         var tokens: [UUID] = []

@@ -3,6 +3,8 @@ import SwiftUI
 struct EarthProjectExportControls: View
 {
     let stem: String
+    let cityStem: String
+    let startCityExport: (String) -> Void
     let export: EarthProjectExportViewModel
     let variantID: UUID
     let isDownloaded: Bool
@@ -59,6 +61,26 @@ struct EarthProjectExportControls: View
                 Button(isQueued ? "Already queued" : "Add to Queue", action: addToQueue)
                     .disabled(!valid || !isDownloaded || !canStartWork || !canQueue || isQueued || export.isLoadingHistory || export.historyError != nil)
                 if export.isLoadingHistory || export.isManagingHistory { ProgressView().controlSize(.small) }
+            }
+            DisclosureGroup("City Package (.messearth)")
+            {
+                VStack(alignment: .leading, spacing: 6)
+                {
+                    Text("Export the whole capture with native detail and three simplified levels. Requires opaque, unlit materials. This experimental folder is saved outside project history.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    HStack
+                    {
+                        TextField("Package name", text: Binding(get: { cityStem }, set: { export.setCityName($0, for: variantID) }))
+                        Text(".messearth").foregroundStyle(.secondary)
+                        Button("Auto") { export.setCityName(nil, for: variantID) }
+                            .disabled(export.cityName(for: variantID) == nil)
+                    }
+                    let validName = (try? EarthExportFilename.cityPackageName(cityStem)) != nil
+                    if !validName { EarthErrorMessage("Use a shorter package name without an extension or special characters.") }
+                    Button("Export City Package…") { startCityExport(cityStem) }
+                        .disabled(!validName || !isDownloaded)
+                }
+                .disabled(!canStartWork)
             }
             if export.variantID == variantID
             {

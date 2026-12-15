@@ -69,6 +69,7 @@ final class EarthProjectViewModel: Identifiable
     {
         locations.first { $0.id == workspace.lastLocationID } ?? locations.first { $0.id == editingLocationID } ?? locations.first
     }
+
     var variantCount: Int { locations.reduce(0) { $0 + $1.variants.count } }
     private(set) var title: String
     var displayTitle: String
@@ -292,7 +293,6 @@ final class EarthProjectViewModel: Identifiable
         if let mapCenter { editLocation { $0.area.center = mapCenter } }
     }
 
-
     func canRenameLocation(_ locationID: UUID) -> Bool
     { !isBusy && areaAdjustment == nil && !locationHasActiveDownloads(locationID) }
 
@@ -388,6 +388,7 @@ final class EarthProjectViewModel: Identifiable
         guard !isBusy, !hasAreaDraft else { return false }
         return !locationHasActiveDownloads(parent.id) && (try? EarthConfirmedSelection(location: parent)) != nil
     }
+
     var canApplyAreaAdjustment: Bool { confirmation != nil && areaAdjustment != nil && !isBusy }
     var hasAPIKey: Bool { !settings.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var selectedCapture: EarthProjectCaptureVariant? { captures.first { $0.id == selectedCaptureID } }
@@ -437,7 +438,8 @@ final class EarthProjectViewModel: Identifiable
     {
         guard canChangeWorkspaceSelection else { return }
         guard row != workspace.selection else { return }
-        leaveArea { [weak self] in
+        leaveArea
+        { [weak self] in
             guard let self else { return }
             workspace.select(row, in: locations)
             if row == .exportedFiles { workspace.revealInspector() }
@@ -1046,14 +1048,40 @@ final class EarthProjectViewModel: Identifiable
         }
     }
 
-    func exportStem(for variant: EarthProjectCaptureVariant) -> String
+    func exportStem(for variant: EarthProjectCaptureVariant, city: Bool = false) -> String
     {
-        if let manual = export.manualName(for: variant.id) { return manual }
+        if let manual = city ? export.cityName(for: variant.id) : export.manualName(for: variant.id) { return manual }
         guard let location = locations.first(where: { $0.id == variant.locationID }) else { return "" }
         let naming = settings.settings?.exportFilename ?? EarthExportFilename()
-        return naming.stem(project: displayTitle, location: location.name, variant: variant.customName,
-                           request: variant.capture.request, detail: variant.detail, format: export.format(for: variant.id),
-                           options: export.options(for: variant.id))
+        return naming.stem(
+            project: displayTitle,
+            location: location.name,
+            variant: variant.customName,
+            request: variant.capture.request,
+            detail: variant.detail,
+            format: city ? nil : export.format(for: variant.id),
+            options: export.options(for: variant.id)
+        )
+    }
+
+    func exportCity(_ variantID: UUID, stem: String)
+    {
+        guard !isBusy, downloadJob(variantID)?.phase.isActive != true,
+              captureStatuses[variantID]?.archive?.state == .downloaded,
+              let name = try? EarthExportFilename.cityPackageName(stem) else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose a folder outside app storage for \(name). Existing packages are kept."
+        panel.prompt = "Export City"
+        guard panel.runModal() == .OK, let parent = panel.url, !isBusy,
+              downloadJob(variantID)?.phase.isActive != true else { return }
+        export.exportCity(variantID: variantID, stem: stem, parent: parent, saveEdits: { [weak self] in
+            guard let self else { throw CancellationError() }
+            try await flushEdits()
+        }, onFinished: { [weak self] in await self?.refreshAfterExport(variantID) })
     }
 
     func exportVariant(_ variantID: UUID, submittedName: String)

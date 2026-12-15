@@ -81,6 +81,8 @@ struct EarthProjectCaptureCard: View
                 {
                     EarthProjectExportControls(
                         stem: stem,
+                        cityStem: project.exportStem(for: variant, city: true),
+                        startCityExport: { project.exportCity(variant.id, stem: $0) },
                         export: project.export,
                         variantID: variant.id,
                         isDownloaded: true,

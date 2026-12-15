@@ -1,7 +1,7 @@
 # Example app storage and file access
 
 MessEarthKit includes a macOS example app for downloading geographic 3D tiles,
-preparing models, previewing captures and exporting GLBs and USDZs. This reference describes
+preparing models, previewing captures and exporting GLB, USDZ and city packages. This reference describes
 the app's file ownership and persistence rules. The reusable Swift package
 accepts caller-supplied locations and does not choose the app's storage root.
 See the [technical reference](TECHNICAL_REFERENCE.md#example-app-storage-and-lifecycle)
@@ -26,6 +26,12 @@ behind metadata work or route large payloads through whole-file metadata APIs.
 SDK workers retain bounded artifact streaming, SQLite connections, hashing,
 staging and atomic publication. They receive authorized roots from the app and
 remain independent of its concrete file owner.
+
+For a city export, `EarthAppFiles` authorizes a user-selected writable folder
+outside the managed root. The export service retains that access through
+publication and Finder reveal. The SDK stages beside the new `.messearth`
+directory and refuses to replace existing content. The app stores no bookmark,
+queue entry or export history record for this external directory.
 
 ## Managed locations
 

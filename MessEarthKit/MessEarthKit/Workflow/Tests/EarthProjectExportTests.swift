@@ -26,6 +26,31 @@ private func projectExportService(files: EarthAppFiles, store: EarthProjectStore
     try #require(!export.isBusy && !export.isLoadingHistory)
 }
 
+@Test func projectExportCityPreparesOfflineAndKeepsPackagesOutsideProjectStorage() async throws
+{
+    let root = try projectStoreTestRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let files = try EarthAppFiles(storageRootURL: root.appendingPathComponent("Managed"))
+    try await files.initialize()
+    let store = EarthProjectStore(files: files)
+    let project = try await store.create()
+    let source = try await projectSourceFixture(files: files, projectID: project.id)
+    let record = try await projectRegisterSource(files: files, store: store, projectID: project.id, source: source)
+    let id = try #require(record.selectedCaptureID)
+    let service = projectExportService(files: files, store: store, projectID: project.id)
+    await #expect(throws: EarthAppFilesError.invalidLocation)
+    { try await service.exportCity(variantID: id, stem: "City", parent: files.storageRootURL, revealInFinder: false) { _ in } }
+    await #expect(throws: EarthAppFilesError.invalidExportName)
+    { try await service.exportCity(variantID: id, stem: "../City", parent: root, revealInFinder: false) { _ in } }
+    let package = try await service.exportCity(variantID: id, stem: "City", parent: root, revealInFinder: false) { _ in }
+    #expect(package.lastPathComponent == "City.messearth")
+    let data = try Data(contentsOf: package.appendingPathComponent("manifest.json"))
+    let manifest = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    #expect(manifest["version"] as? Int == 3)
+    #expect(try await store.openVariant(id: project.id, variantID: id).prepared?.coversEntireSource == true)
+    #expect(try await service.exports().isEmpty)
+}
+
 private enum ProjectExportChoice: CaseIterable, Sendable
 {
     case full, untextured, minimal, custom

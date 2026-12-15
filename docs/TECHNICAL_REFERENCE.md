@@ -153,9 +153,9 @@ library-owned names in consuming applications.
 ### Export an offline region package
 
 This experimental SDK API writes a `.messearth` package or a set of spatial
-areas from a ready prepared collection. The macOS example has no export
-command or viewer for this profile. GLB and USDZ export choices remain
-independent.
+areas from a ready prepared collection. The macOS example exports the
+[v3 city profile](#export-a-complete-city-from-one-capture). The other
+profiles are available through the SDK. The app has no offline package viewer.
 
 ```swift
 let exporter = EarthAssetExporter()
@@ -324,6 +324,14 @@ base alone. This is a resident experiment. Consumers should inspect
 transitions for differences in surface shape and source tile coverage.
 
 ### Export a complete city from one capture
+
+In the macOS example, expand **Export & Saved Files → City Package (.messearth)**
+for a downloaded variant. **Export City Package…** prepares missing models
+offline and writes a new directory in the selected folder. The inspector and
+Activity show progress and offer cancellation. The package name has its own
+per-variant override. **Auto** uses the configured filename fields except
+channel tags and the optimization marker. GLB and USDZ options have no effect
+on the package. Folder exports stay outside the queue and model history.
 
 Use a complete, ready prepared collection with opaque unlit surfaces. Supply
 a new directory outside the source. The SDK stages the export, reads back

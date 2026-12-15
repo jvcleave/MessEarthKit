@@ -18,8 +18,16 @@ struct EarthExportFilename: Codable, Equatable, Sendable
     var fields: Set<Field> = [.location, .detail, .optimized, .channels]
     var separator: Separator = .underscore
 
-    func stem(project: String, location: EarthLocationName, variant: String?, request: EarthDownloadRequest,
-              detail: EarthProjectDetail, format: EarthExportFormat, options: EarthExportOptions, date: Date = Date()) -> String
+    func stem(
+        project: String,
+        location: EarthLocationName,
+        variant: String?,
+        request: EarthDownloadRequest,
+        detail: EarthProjectDetail,
+        format: EarthExportFormat?,
+        options: EarthExportOptions,
+        date: Date = Date()
+    ) -> String
     {
         let locale = Locale(identifier: "en_US_POSIX")
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: ".-_"))
@@ -47,8 +55,9 @@ struct EarthExportFilename: Codable, Equatable, Sendable
                 case .area:
                     parts.append(String(format: "%.0fm2", locale: locale, request.widthMeters * request.depthMeters))
                 case .detail: parts.append(detail.title)
-                case .optimized: if format.isOptimized { parts.append("optimized") }
+                case .optimized: if format?.isOptimized == true { parts.append("optimized") }
                 case .channels:
+                    guard format != nil else { continue }
                     parts.append("geom")
                     if options.includeNormals { parts.append("norm") }
                     if options.includeVertexColors { parts.append("vcol") }
@@ -63,11 +72,21 @@ struct EarthExportFilename: Codable, Equatable, Sendable
 
     static func validated(_ fileName: String, format: EarthExportFormat) throws -> String
     {
+        try validated(fileName, suffix: "." + format.fileExtension)
+    }
+
+    static func cityPackageName(_ stem: String) throws -> String
+    {
+        try validated(stem + ".messearth", suffix: ".messearth")
+    }
+
+    private static func validated(_ fileName: String, suffix: String) throws -> String
+    {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: " .-_"))
-        let suffix = "." + format.fileExtension
         let stem = fileName.dropLast(suffix.count)
         guard fileName.hasSuffix(suffix), !stem.isEmpty, !stem.hasPrefix("."),
               !stem.lowercased().hasSuffix(".glb"), !stem.lowercased().hasSuffix(".usdz"),
+              suffix != ".messearth" || !stem.lowercased().hasSuffix(suffix),
               stem == stem.trimmingCharacters(in: .whitespaces),
               fileName.utf8.count <= 245, fileName.unicodeScalars.allSatisfy({ allowed.contains($0) })
         else { throw EarthAppFilesError.invalidExportName }
@@ -78,8 +97,15 @@ struct EarthExportFilename: Codable, Equatable, Sendable
     {
         guard let center = try? EarthGeographicOrigin(latitude: 41.8826, longitude: -87.6226),
               let request = try? EarthLocationArea(center: center).request(detail: .high) else { return "" }
-        let name = stem(project: "Chicago", location: .custom("Millennium Park"), variant: "Plaza", request: request,
-                        detail: .high, format: .optimizedGLB, options: .init(includeNormals: false))
+        let name = stem(
+            project: "Chicago",
+            location: .custom("Millennium Park"),
+            variant: "Plaza",
+            request: request,
+            detail: .high,
+            format: .optimizedGLB,
+            options: .init(includeNormals: false)
+        )
         return name.isEmpty ? "Choose at least one field" : name + ".glb"
     }
 }

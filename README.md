@@ -175,9 +175,17 @@ positions and triangle indices), vertex colors (`vcol`), UVs,
 materials (`mat`) and texture images (`tex`). Omitted channels have no tag;
 geometry-only exports end in `_geom.glb`.
 
-Exports are saved in the project's `output/<export UUID>/` folder. Exporting
+GLB and USDZ exports are saved in the project's `output/<export UUID>/` folder. Exporting
 again creates another file and keeps earlier exports in the history. Export
 does not require the whole capture to fit in Preview.
+
+For an experimental offline [city package](docs/TECHNICAL_REFERENCE.md#export-a-complete-city-from-one-capture),
+expand **Export & Saved Files → City Package (.messearth)** on a downloaded
+variant. Review the package name, choose **Export City Package…** and select
+a folder outside app storage. Finder reveals the completed directory. Keep its
+files together. The package includes native detail and three simplified levels
+and requires opaque, unlit materials. Queue Manager, project export history
+and the model viewer support GLB and USDZ only.
 
 Automatic city labels show the city, latitude/longitude rounded to two decimal
 places and capture area (width × height) in square meters, for example

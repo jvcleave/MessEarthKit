@@ -39,6 +39,16 @@ final class EarthProjectExportViewModel
     private(set) var managementError: String?
     private(set) var history: [EarthProjectExportItem] = []
     private(set) var unrecordedExport: EarthProjectExportRecord?
+    private var cityNames: [UUID: String] = [:]
+
+    func cityName(for id: UUID) -> String? { cityNames[id] }
+
+    func setCityName(_ name: String?, for id: UUID)
+    {
+        guard !isBusy else { return }
+        cityNames[id] = name
+    }
+
     private var manualNames: [UUID: String] = [:]
 
     func manualName(for id: UUID) -> String? { manualNames[id] }
@@ -140,6 +150,64 @@ final class EarthProjectExportViewModel
                 do { history = try await service.exports(); historyError = nil }
                 catch { historyError = error.localizedDescription }
             }
+        }
+    }
+
+    func exportCity(
+        variantID: UUID,
+        stem: String,
+        parent: URL,
+        saveEdits: @escaping @MainActor () async throws -> Void,
+        onFinished: @escaping @MainActor () async -> Void
+    )
+    {
+        guard !isBusy else { return }
+        let job = UUID()
+        jobID = job
+        self.variantID = variantID
+        isLoading = true
+        isCancelling = false
+        errorMessage = nil
+        status = "Preparing city package…"
+        task = Task
+        { [self] in
+            defer { isLoading = false; task = nil }
+            do
+            {
+                try await saveEdits()
+                let url = try await service.exportCity(variantID: variantID, stem: stem, parent: parent, revealInFinder: true)
+                { [weak self] value in
+                    Task
+                    { @MainActor [weak self] in
+                        guard let self, jobID == job, isLoading, !isCancelling else { return }
+                        status = value.completedModels == value.totalModels
+                            ? "Verifying city package…"
+                            : "Writing city models \(value.completedModels.formatted()) / \(value.totalModels.formatted())"
+                    }
+                }
+                status = "Exported \(url.lastPathComponent)"
+            }
+            catch is CancellationError { status = "City export cancelled" }
+            catch
+            {
+                status = "City export failed"
+                switch error
+                {
+                    case EarthAssetExportError.unsupportedMaterial:
+                        errorMessage = "City packages require opaque, unlit materials. Try GLB for this capture."
+                    case EarthAssetExportError.capacityExceeded:
+                        errorMessage = "This capture exceeds the city package limits. Try a smaller area or a lower detail level."
+                    case EarthPreparationError.invalidDestination, EarthAppFilesError.invalidLocation:
+                        errorMessage = "Choose a writable folder outside app storage and a new package name. Existing packages are kept."
+                    case is EarthAssetExportError:
+                        errorMessage = "The city package could not be validated. The source models are retained."
+                    case is CocoaError:
+                        errorMessage = EarthAppFilesError.storage.localizedDescription
+                    default: errorMessage = error.localizedDescription
+                }
+            }
+            jobID = UUID()
+            await onFinished()
         }
     }
 

@@ -83,6 +83,64 @@ actor EarthProjectExportService
         return request
     }
 
+    private func prepareIfNeeded(
+        _ opened: EarthOpenedVariant,
+        progress: @escaping @Sendable (EarthPreparationProgress) -> Void
+    ) async throws -> EarthOpenedVariant
+    {
+        var source = opened
+        let variantID = opened.variant.id
+        if source.prepared?.state != .ready || source.prepared?.coversEntireSource != true
+        {
+            let profile: EarthPreparationProfile
+            if let preparation = source.variant.preparation { profile = preparation.profile }
+            else { profile = try EarthPreparationProfile(name: "Project preview") }
+            let prepared = try await prepare(source.archive, profile, progress)
+            try Task.checkCancellation()
+            guard let id = UUID(uuidString: prepared.directoryURL.lastPathComponent) else { throw EarthAppFilesError.invalidLocation }
+            _ = try await store.recordPreparation(id: projectID, variantID: variantID, preparation: .init(
+                id: id,
+                captureID: source.variant.capture.id,
+                profile: prepared.profile
+            ))
+            source = try await store.openVariant(id: projectID, variantID: variantID)
+        }
+        return source
+    }
+
+    func exportCity(
+        variantID: UUID,
+        stem: String,
+        parent: URL,
+        revealInFinder: Bool,
+        progress: @escaping @Sendable (EarthAssetExporter.Progress) -> Void
+    ) async throws -> URL
+    {
+        guard !isWorking else { throw EarthProjectCaptureError.workInProgress }
+        isWorking = true
+        defer { isWorking = false }
+        try Task.checkCancellation()
+        let name = try EarthExportFilename.cityPackageName(stem)
+        let folder = try await files.externalExportFolder(parent)
+        defer { withExtendedLifetime(folder) {} }
+        let opened = try await store.openVariant(id: projectID, variantID: variantID)
+        guard opened.archive.state == .downloaded else { throw EarthGLBExportError.sourceChanged }
+        let sourceAccess = try await files.accessForReading(opened.archive.directoryURL)
+        defer { withExtendedLifetime(sourceAccess) {} }
+        let source = try await prepareIfNeeded(opened) { _ in }
+        guard source.variant.capture == opened.variant.capture, let collection = source.prepared,
+              collection.state == .ready, collection.coversEntireSource else { throw EarthGLBExportError.sourceChanged }
+        let preparedAccess = try await files.accessForReading(collection.directoryURL)
+        defer { withExtendedLifetime(preparedAccess) {} }
+        let package = try await EarthAssetExporter().exportCity(
+            collection: collection,
+            directoryURL: folder.url.appendingPathComponent(name, isDirectory: true),
+            progress: progress
+        )
+        if revealInFinder { await files.reveal(package) }
+        return package
+    }
+
     func export(
         variantID: UUID,
         options requestedOptions: EarthExportOptions,
@@ -117,21 +175,7 @@ actor EarthProjectExportService
         }
         let sourceAccess = try await files.accessForReading(source.archive.directoryURL)
         defer { withExtendedLifetime(sourceAccess) {} }
-        if source.prepared?.state != .ready || source.prepared?.coversEntireSource != true
-        {
-            let profile: EarthPreparationProfile
-            if let preparation = source.variant.preparation { profile = preparation.profile }
-            else { profile = try EarthPreparationProfile(name: "Project preview") }
-            let prepared = try await prepare(source.archive, profile) { progress(.preparing($0)) }
-            try Task.checkCancellation()
-            guard let id = UUID(uuidString: prepared.directoryURL.lastPathComponent) else { throw EarthAppFilesError.invalidLocation }
-            _ = try await store.recordPreparation(id: projectID, variantID: variantID, preparation: .init(
-                id: id,
-                captureID: source.variant.capture.id,
-                profile: prepared.profile
-            ))
-            source = try await store.openVariant(id: projectID, variantID: variantID)
-        }
+        source = try await prepareIfNeeded(source) { progress(.preparing($0)) }
         guard let collection = source.prepared, let preparation = source.variant.preparation,
               collection.state == .ready, collection.coversEntireSource
         else { throw EarthGLBExportError.sourceChanged }
