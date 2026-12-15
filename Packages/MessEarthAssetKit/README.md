@@ -1,7 +1,7 @@
 # MessEarthAssetKit
 
 A standalone Swift package for reading and writing versions 1, 2 and 3 of the
-experimental `.messearth` directory format. It needs Swift 6.2 and macOS 15.6 or later.
+`.messearth` directory format. It needs Swift 6.2 and macOS 15.6 or later.
 It uses Foundation and CryptoKit and has no package dependencies. The library
 works with bytes. The host controls authorization, storage and resource lifetime.
 
@@ -49,6 +49,24 @@ ranges are relative to the start of the data buffer. Use them inside
 Data slice. A region's detail replaces its overview for the same coverage.
 Each level decodes independently. A host can release a page
 after it finishes using the ranges.
+
+## Package preview
+
+Current exporters add `metadata.json` and `thumbnail.png` inside every
+package. Both files are optional together. For a quick preview, open the
+manifest and these two fixed filenames. Do not read region pages or packs.
+Limit the metadata to 16 KiB and the PNG to 1 MiB. Call
+`EarthAssetPreview(metadata:thumbnail:catalog:)` to check the version,
+manifest digest, thumbnail digest and manifest-derived values. Validate a
+single 512 × 320 PNG before decoding. Reject incomplete pairs, stale
+metadata or mismatched thumbnails. Neither file controls asset loading.
+
+Version 1 metadata contains the export name, profile, geographic origin,
+local bounds in meters, region count, total page bytes across all levels
+and both SHA-256 values. The name is the export stem at publication.
+The illustrated view uses the overview geometry and its own appearance,
+with an oblique orthographic camera, a depth buffer and transparent margins.
+The manifest remains the source for attribution and package identity.
 
 ## Manifest and index
 

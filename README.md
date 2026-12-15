@@ -160,7 +160,7 @@ and choose **Frame All** to fit the model. The viewer shows format, file size,
 vertices and triangles from the saved file. It does not need the source capture
 or preparation folders. Closing the window cancels loading and releases its model.
 
-The available channels start enabled. On macOS versions before 26, the app
+Vertex colors start off. UVs, materials and textures start on. On macOS versions before 26, the app
 omits vertex colors from USDZ and Optimized USDZ. Choose GLB or Optimized GLB
 to retain vertex colors on those systems. Switching formats preserves your
 GLB color choice. Positions and triangle indices are always included.
@@ -170,16 +170,16 @@ retained. New combined exports omit normals. The exported-model viewer generates
 flat normals from the delivered triangles when loading them.
 
 Default filenames include the selected contents. For example,
-`Millennium_Park_Standard_geom_vcol_uv_mat_tex.glb` contains geometry (`geom`,
-positions and triangle indices), vertex colors (`vcol`), UVs,
-materials (`mat`) and texture images (`tex`). Omitted channels have no tag;
+`Millennium_Park_Standard_geom_uv_mat_tex.glb` contains geometry (`geom`,
+positions and triangle indices), UVs,
+materials (`mat`) and texture images (`tex`). Enabling vertex colors adds `vcol` after `geom`. Omitted channels have no tag;
 geometry-only exports end in `_geom.glb`.
 
 GLB and USDZ exports are saved in the project's `output/<export UUID>/` folder. Exporting
 again creates another file and keeps earlier exports in the history. Export
 does not require the whole capture to fit in Preview.
 
-For an experimental offline [city package](docs/TECHNICAL_REFERENCE.md#export-a-complete-city-from-one-capture),
+For an offline [city package](docs/TECHNICAL_REFERENCE.md#export-a-complete-city-from-one-capture),
 expand **Export & Saved Files → City Package** on a downloaded
 variant. Review the package name with its fixed `.messearth` extension, choose **Export City Package…** and select
 a folder outside app storage. Finder reveals the completed directory. Keep its

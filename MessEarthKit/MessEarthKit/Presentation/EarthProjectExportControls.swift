@@ -48,9 +48,12 @@ struct EarthProjectExportControls: View
             let validName = (try? EarthExportFilename.validated(filename, format: format)) != nil
             let valid = validName && (!format.isOptimized || EarthExportOptimizationControls.validation(errorDraft) == nil)
             InspectorFilenameField(
-                title: "Filename", stem: Binding(get: { stem }, set: { if $0 != stem { export.setManualName($0, for: variantID) } }),
-                fileExtension: format.fileExtension, validation: validName ? nil : EarthExportFilename.nameGuidance,
-                canReset: export.manualName(for: variantID) != nil, reset: { export.setManualName(nil, for: variantID) }
+                title: "Filename",
+                stem: Binding(get: { stem }, set: { if $0 != stem { export.setManualName($0, for: variantID) } }),
+                fileExtension: format.fileExtension,
+                validation: validName ? nil : EarthExportFilename.nameGuidance,
+                canReset: export.manualName(for: variantID) != nil,
+                reset: { export.setManualName(nil, for: variantID) }
             )
             .disabled(!canStartWork)
             HStack
@@ -87,13 +90,16 @@ struct EarthProjectExportControls: View
         {
             VStack(alignment: .leading, spacing: 9)
             {
-                Text("Experimental. Exports the full capture at native detail and three simplified levels. Requires opaque, unlit materials.")
+                Text("Exports the full capture at native detail and three simplified levels. Requires opaque, unlit materials.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 let valid = (try? EarthExportFilename.cityPackageName(cityStem)) != nil
                 InspectorFilenameField(
-                    title: "Package name", stem: Binding(get: { cityStem }, set: { if $0 != cityStem { export.setCityName($0, for: variantID) } }),
-                    fileExtension: "messearth", validation: valid ? nil : EarthExportFilename.nameGuidance,
-                    canReset: export.cityName(for: variantID) != nil, reset: { export.setCityName(nil, for: variantID) }
+                    title: "Package name",
+                    stem: Binding(get: { cityStem }, set: { if $0 != cityStem { export.setCityName($0, for: variantID) } }),
+                    fileExtension: "messearth",
+                    validation: valid ? nil : EarthExportFilename.nameGuidance,
+                    canReset: export.cityName(for: variantID) != nil,
+                    reset: { export.setCityName(nil, for: variantID) }
                 )
                 Text("Saved outside project history.").font(.caption).foregroundStyle(.secondary)
                 Button { startCityExport(cityStem) } label: {
@@ -104,7 +110,8 @@ struct EarthProjectExportControls: View
                 if let name = export.lastCityExport[variantID]
                 {
                     Divider()
-                    Label {
+                    Label
+                    {
                         Text("Last export: \(name)").foregroundStyle(.secondary).textSelection(.enabled)
                     } icon: {
                         Image(systemName: "checkmark.circle").foregroundStyle(.green)

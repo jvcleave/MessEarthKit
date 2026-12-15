@@ -105,7 +105,7 @@ private enum ProjectExportChoice: CaseIterable, Sendable
     export.setFormat(.glb, variantID: variantID)
     switch choice
     {
-        case .full: break
+        case .full: export.setOption(.vertexColors, included: true, variantID: variantID)
         case .untextured: export.setOption(.textures, included: false, variantID: variantID)
         case .minimal, .custom:
             for field in EarthProjectExportField.allCases { export.setOption(field, included: false, variantID: variantID) }
@@ -124,12 +124,12 @@ private enum ProjectExportChoice: CaseIterable, Sendable
     switch choice
     {
         case .full: options = .init(includeNormals: false)
-        case .untextured: options = .init(includeNormals: false, includeTextures: false)
+        case .untextured: options = .init(includeNormals: false, includeVertexColors: false, includeTextures: false)
         case .minimal: options = .minimal
         case .custom: options = .init(includeNormals: false, includeVertexColors: false)
     }
     #expect(export.format(for: otherID) == .usdz)
-    #expect(export.options(for: otherID) == EarthExportFormat.usdz.deliveryOptions(.init(includeNormals: false)))
+    #expect(export.options(for: otherID) == EarthExportOptions(includeNormals: false, includeVertexColors: false))
     export.export(variantID: variantID, saveEdits: {}, onFinished: {})
     export.setOption(.vertexColors, included: !options.includeVertexColors, variantID: variantID)
     #expect(export.isLoading && export.options(for: variantID) == options)
@@ -145,7 +145,7 @@ private enum ProjectExportChoice: CaseIterable, Sendable
     switch choice
     {
         case .full: suffix = "_geom_vcol_uv_mat_tex"
-        case .untextured: suffix = "_geom_vcol_uv_mat"
+        case .untextured: suffix = "_geom_uv_mat"
         case .minimal: suffix = "_geom"
         case .custom: suffix = "_geom_uv_mat_tex"
     }

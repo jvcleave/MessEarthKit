@@ -32,7 +32,7 @@ See [native dependencies](../ThirdParty/README.md) for provenance and recovery.
 | Save a source/model folder | `EarthCaptureStore` |
 | Check and write a standalone combined GLB | `EarthGLBExporter` |
 | Check and write standard or optimized USDZ | `EarthUSDZExporter` |
-| Write an experimental offline region package | [`EarthAssetExporter`](#export-an-offline-region-package) |
+| Write an offline region package | [`EarthAssetExporter`](#export-an-offline-region-package) |
 | Convert a supported static GLB from its delivered bytes | `EarthStaticGLBUSDZConverter` |
 | Read this SDK's saved USDZ export into CPU values | `EarthUSDZExportReader` |
 
@@ -152,10 +152,17 @@ library-owned names in consuming applications.
 
 ### Export an offline region package
 
-This experimental SDK API writes a `.messearth` package or a set of spatial
+This SDK API writes a `.messearth` package or a set of spatial
 areas from a ready prepared collection. The macOS example exports the
 [v3 city profile](#export-a-complete-city-from-one-capture). The other
 profiles are available through the SDK. The app has no offline package viewer.
+
+Each exported package includes a [thumbnail and metadata](../Packages/MessEarthAssetKit/README.md#package-preview).
+The exporter draws the verified overview pages in sequence into a 512 × 320
+image and writes both files before publishing the package. The preview uses
+nearest texel sampling at the overview resolution. Preflight byte counts
+cover the manifest, page payloads and any area inventory. They exclude the
+presentation files, which add at most 1 MiB plus 16 KiB per package.
 
 ```swift
 let exporter = EarthAssetExporter()
@@ -287,7 +294,7 @@ These byte counts exclude runtime mipmaps and GPU allocation overhead.
 ### Add one higher-resolution neighborhood
 
 Pass the complete overview plan and a second prepared collection to the
-experimental two-source export. Select a point in local X and Z meters.
+two-source export. Select a point in local X and Z meters.
 
 ```swift
 let mixed = try await exporter.exportNeighborhood(
@@ -327,7 +334,9 @@ transitions for differences in surface shape and source tile coverage.
 
 In the macOS example, expand **Export & Saved Files → City Package**
 for a downloaded variant. **Export City Package…** prepares missing models
-offline and writes a new directory in the selected folder. The inspector and
+offline and writes a new package in the selected folder. Finder displays it
+as one item when the example app is registered. Use **Show Package Contents**
+to inspect the files inside. The inspector and
 Activity show progress and offer cancellation. The package name has its own
 per-variant override and a fixed `.messearth` extension. The last successful package name appears only for that variant during the session. **Use Auto Name** uses the configured filename fields except
 channel tags and the optimization marker. GLB and USDZ options have no effect
@@ -969,9 +978,14 @@ Project title and search text still autosave. Decimal latitude and longitude
 pairs resolve locally. Choosing a place stores the submitted query and exact
 result coordinates independently of any draft.
 
-The Auto menu ranks a chosen place inside a small footprint, then district,
-city and regional names when available. Wider areas favor the district or
-city. Place alternatives use custom labels. Automatic city labels show the
+In **Add Location** and **Rename…**, click **Auto Name** to use the recommended
+name. Once the lookup finishes, the button shows the number of distinct names.
+Open its menu to choose an alternative or use coordinates. A small footprint
+favors a selected place inside it, followed by district, city and region.
+Wider areas favor the district or city. When available, alternatives include
+the full in-area search title, street, street or district with city, city
+alone, city with state or region, and state. These are saved as fixed custom
+labels. Automatic city labels show the
 city, coordinates rounded to two decimal places and
 area rounded to whole square meters, for example
 `Chicago (41.88, -87.63), 40,000 m²`. The capture retains full precision.
@@ -1048,7 +1062,7 @@ the GLB color preference across format changes. A saved USDZ queue request
 that requires vertex colors remains unchanged and reports an incompatibility
 when run on these systems. Submit a new request to export without colors.
 
-On macOS 26 and later, all four formats offer vertex colors. UV coordinates,
+Vertex colors are off by default in the app. On macOS 26 and later, all four formats offer them. UV coordinates,
 materials and textures remain selectable on all supported systems. New combined GLB,
 optimized GLB, USDZ and optimized USDZ files omit normals; internal preparation and previews
 retain normal generation. The public SDK retains its configurable normals option
@@ -1057,7 +1071,7 @@ and full defaults. Separate prepared-model folders preserve their source bytes.
 **Settings → Export Filenames** controls new automatic names. The default
 combines the location label, detail, optional optimized marker and channel
 tags with underscores, for example
-`Millennium_Park_High_optimized_geom_vcol_uv_mat_tex.glb`.
+`Millennium_Park_High_optimized_geom_uv_mat_tex.glb`.
 The location field uses the city for an automatic city label. Optional fields
 include project, custom variant, coordinates to five decimal places, requested
 area in whole square meters and local date. Separators are underscore, hyphen

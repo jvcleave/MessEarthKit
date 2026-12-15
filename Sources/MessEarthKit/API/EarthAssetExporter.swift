@@ -313,7 +313,8 @@ public actor EarthAssetExporter
             for (package, target) in zip(plan.packages, files)
             {
                 try package.manifest.write(to: target.checked(EarthAssetCatalog.manifestName), options: .withoutOverwriting)
-                try Self.verify(package, files: target)
+                let packageURL = package.folder.isEmpty ? destination : target.directoryURL
+                try Self.verifyAndPreview(package, files: target, name: packageURL.deletingPathExtension().lastPathComponent)
             }
             if let inventory = plan.inventory
             {
@@ -417,19 +418,36 @@ public actor EarthAssetExporter
         return destination
     }
 
-    static func verify(_ package: EarthAssetPackagePlan, files: EarthAcquisitionFiles) throws
+    static func verifyAndPreview(_ package: EarthAssetPackagePlan, files: EarthAcquisitionFiles, name: String) throws
     {
         let manifest = try files.integrity(files.checked(EarthAssetCatalog.manifestName, regularFile: true))
         guard manifest.hash == package.catalog.sha256 else { throw EarthAssetExportError.invalidDelivery }
-        for region in package.catalog.manifest.regions
+        let catalog = package.catalog
+        let preview = EarthAssetPreviewWriter(bounds: catalog.bounds)
+        var draws = 0
+        for region in catalog.manifest.regions
         {
             try Task.checkCancellation()
-            for file in [region.overview, region.detail]
+            for level in [EarthAssetCatalog.Level.overview, .detail]
             {
-                let actual = try files.integrity(files.checked(file.name, regularFile: true))
-                guard actual.bytes == file.byteCount, actual.hash == file.sha256 else { throw EarthAssetExportError.invalidDelivery }
+                let file = region.file(level)
+                let url = try files.checked(file.name, regularFile: true)
+                if level == .detail, catalog.manifest.neighborhood == nil
+                {
+                    let actual = try files.integrity(url)
+                    guard actual.bytes == file.byteCount, actual.hash == file.sha256 else { throw EarthAssetExportError.invalidDelivery }
+                    continue
+                }
+                let input = try FileHandle(forReadingFrom: url)
+                defer { try? input.close() }
+                let bytes = try input.read(upToCount: file.byteCount + 1) ?? Data()
+                let page = try catalog.decode(bytes, regionID: region.id, level: level)
+                if level == .overview { try preview.draw(page) }
+                draws += page.draws.count
+                if catalog.manifest.neighborhood != nil, draws > 8192 { throw EarthAssetExportError.capacityExceeded }
             }
         }
+        try preview.write(name: name, catalog: catalog, files: files)
     }
 
     static func verifySources(_ plan: EarthAssetExportPlan) throws

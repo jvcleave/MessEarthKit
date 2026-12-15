@@ -76,7 +76,7 @@ final class EarthProjectExportViewModel
 
     // Keep the GLB preference intact when a USDZ format restricts the available channels.
     private func requestedOptions(for variantID: UUID) -> EarthExportOptions
-    { choices[variantID] ?? EarthExportOptions(includeNormals: false) }
+    { choices[variantID] ?? EarthExportFormat.defaultOptions }
 
     func options(for variantID: UUID) -> EarthExportOptions
     { format(for: variantID).deliveryOptions(requestedOptions(for: variantID)) }

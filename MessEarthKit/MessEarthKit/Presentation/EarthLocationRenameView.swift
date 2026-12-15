@@ -11,12 +11,19 @@ struct EarthLocationRenameView: View
         {
             Text("Rename Location").font(.headline)
             let validation = InspectorNameValidation.required(viewModel.name)
-            InspectorTextField("Location name", text: Binding(get: { viewModel.name }, set: viewModel.setName),
-                               validation: validation ?? viewModel.errorMessage)
+            InspectorTextField(
+                "Location name",
+                text: Binding(get: { viewModel.name }, set: viewModel.setName),
+                validation: validation ?? viewModel.errorMessage
+            )
             {
-                EarthAutomaticNameMenu(area: viewModel.area, names: viewModel.suggestions,
-                                       refresh: viewModel.useAutomaticName, choose: viewModel.choose)
-                    .disabled(viewModel.isSaving)
+                EarthAutomaticNameMenu(
+                    area: viewModel.area,
+                    names: viewModel.suggestions,
+                    refresh: viewModel.useAutomaticName,
+                    choose: viewModel.choose
+                )
+                .disabled(viewModel.isSaving)
                 if viewModel.isResolving || viewModel.isSaving { ProgressView().controlSize(.small) }
             }
             .disabled(viewModel.isSaving)
@@ -48,17 +55,18 @@ struct EarthAutomaticNameMenu: View
     {
         Menu
         {
-            Button("Find Place Names", action: refresh)
             ForEach(names.indices, id: \.self)
             { index in
                 let name = names[index]
                 Button(name.title(area: area) + (index == 0 ? " (Recommended)" : "")) { choose(name) }
             }
-            Divider()
+            if !names.isEmpty { Divider() }
+            Button("Find Place Names", action: refresh)
             Button("Use Coordinates") { choose(.custom(EarthLocationDraft.coordinates(area.center))) }
         } label: {
-            Text("Auto Name")
+            Text(names.isEmpty ? "Auto Name" : "Auto Name (\(names.count))")
         } primaryAction: { refresh() }
         .fixedSize()
+        .help("Click to use the recommended name, or open the menu to choose a name.")
     }
 }

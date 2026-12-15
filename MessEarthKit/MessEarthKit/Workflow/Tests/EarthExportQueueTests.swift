@@ -367,10 +367,18 @@ private actor ExportQueueGate
         {
             #expect(!controls.options(for: id).includeVertexColors && !queued.options.includeVertexColors)
             let saved = EarthQueuedExportRequest(
-                projectID: queued.projectID, projectTitle: queued.projectTitle, locationID: queued.locationID,
-                locationName: queued.locationName, locationTitle: queued.locationTitle, variantID: id,
-                detail: queued.detail, source: queued.source, preparationProfile: queued.preparationProfile,
-                options: .full, format: format, optimization: queued.optimization
+                projectID: queued.projectID,
+                projectTitle: queued.projectTitle,
+                locationID: queued.locationID,
+                locationName: queued.locationName,
+                locationTitle: queued.locationTitle,
+                variantID: id,
+                detail: queued.detail,
+                source: queued.source,
+                preparationProfile: queued.preparationProfile,
+                options: .full,
+                format: format,
+                optimization: queued.optimization
             )
             try saved.validate()
             do
@@ -395,7 +403,7 @@ private actor ExportQueueGate
     try await files.initialize()
     let store = EarthProjectStore(files: files)
     let (legacy, service) = try await queueTestRequest(files: files, store: store)
-    #expect(EarthExportFilename().example == "Millennium_Park_High_optimized_geom_vcol_uv_mat_tex.glb")
+    #expect(EarthExportFilename().example == "Millennium_Park_High_optimized_geom_uv_mat_tex.glb")
     var request = legacy
     request.submittedName = "Waterfront.glb"
     #expect(!legacy.hasSameExport(as: request))

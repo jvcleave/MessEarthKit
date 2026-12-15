@@ -186,21 +186,12 @@ struct EarthAssetNeighborhood
         )
         guard manifest.count + large.count <= budget else { throw EarthAssetExportError.capacityExceeded }
         let catalog = try EarthAssetCatalog(manifestData: manifest)
-        var draws = 0
-        for entry in regions
-        {
-            for level in [EarthAssetCatalog.Level.overview, .detail]
-            {
-                let file = entry.file(level)
-                let input = try FileHandle(forReadingFrom: files.checked(file.name, regularFile: true))
-                defer { try? input.close() }
-                let bytes = try input.read(upToCount: file.byteCount + 1) ?? Data()
-                draws += try catalog.decode(bytes, regionID: entry.id, level: level).draws.count
-                guard draws <= 8192 else { throw EarthAssetExportError.capacityExceeded }
-            }
-        }
         try files.write(manifest, to: EarthAssetCatalog.manifestName)
-        try EarthAssetExporter.verify(EarthAssetPackagePlan(folder: "", manifest: manifest, catalog: catalog), files: files)
+        try EarthAssetExporter.verifyAndPreview(
+            EarthAssetPackagePlan(folder: "", manifest: manifest, catalog: catalog),
+            files: files,
+            name: destination.deletingPathExtension().lastPathComponent
+        )
         try EarthAssetExporter.verifySources(overview)
         let current = try EarthAssetExporter.checkedIndex(detail)
         for (modelID, selection) in fine.models

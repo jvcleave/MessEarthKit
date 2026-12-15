@@ -137,6 +137,7 @@ actor EarthProjectExportService
             directoryURL: folder.url.appendingPathComponent(name, isDirectory: true),
             progress: progress
         )
+        await files.setCityIcon(package)
         if revealInFinder { await files.reveal(package) }
         return package
     }

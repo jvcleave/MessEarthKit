@@ -247,8 +247,24 @@ func sharedAreaChangesRefreshAutomaticNamesAndRetainCustomNames(customName: Bool
     let search = EarthMapSearchResult(address: "Park", title: "Millennium Park · Chicago", origin: center)
     let names = EarthPlaceNames(city: "Chicago", district: "Loop", region: "Cook County")
     #expect(names.choices(area: area, search: search).first == .custom("Millennium Park"))
+    #expect(names.choices(area: area, search: search).contains(.custom(search.title)))
     area.widthMeters = "2000"
     #expect(names.choices(area: area, search: search).first == .custom("Loop"))
     area.center = try EarthGeographicOrigin(latitude: 41.80, longitude: -87.62)
-    #expect(!names.choices(area: area, search: search).contains(.custom("Millennium Park")))
+    #expect(names.choices(area: area, search: search) == names.choices(area: area, search: nil))
+}
+
+@Test func locationNamesOfferDistinctFixedLabelsAlongsideTheAutomaticCity() throws
+{
+    let area = EarthLocationArea(center: try EarthGeographicOrigin(latitude: 41.88, longitude: -87.62), widthMeters: "6000")
+    let names = EarthPlaceNames(city: "Chicago", district: "Loop", region: "Cook County", street: "Michigan Ave", state: "IL")
+    let choices = names.choices(area: area, search: nil)
+    #expect(choices.first == .automatic(city: "Chicago"))
+    #expect(choices.contains(.custom("Chicago")))
+    #expect(choices.contains(.custom("Chicago, IL")))
+    #expect(choices.contains(.custom("Loop, Chicago")))
+    #expect(choices.contains(.custom("Michigan Ave, Chicago")))
+
+    let sparse = EarthPlaceNames(city: nil, district: " Loop ", region: nil, street: "loop", state: " ")
+    #expect(sparse.choices(area: area, search: nil) == [.custom("Loop")])
 }

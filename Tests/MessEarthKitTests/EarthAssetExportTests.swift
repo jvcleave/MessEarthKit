@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import MessEarthAssetKit
 @testable import MessEarthKit
 import Testing
@@ -59,6 +60,22 @@ private func adjacentBlocks(_ parent: URL, blended: Bool = false) async throws -
     )
 }
 
+private func checkPreview(_ url: URL, catalog: EarthAssetCatalog) throws
+{
+    let metadata = try Data(contentsOf: url.appendingPathComponent("metadata.json"))
+    let png = try Data(contentsOf: url.appendingPathComponent("thumbnail.png"))
+    let record = try EarthAssetPreview(metadata: metadata, thumbnail: png, catalog: catalog)
+    #expect(record.name == url.deletingPathExtension().lastPathComponent)
+    #expect(record.regionCount == catalog.manifest.regions.count)
+    let source = try #require(CGImageSourceCreateWithData(png as CFData, nil))
+    let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+    #expect(image.width == EarthAssetPreview.width && image.height == EarthAssetPreview.height)
+    let pixels = try #require(image.dataProvider?.data) as Data
+    #expect(pixels.contains { $0 != 0 })
+    #expect(throws: EarthAssetError.integrityMismatch)
+    { try EarthAssetPreview(metadata: metadata, thumbnail: Data(png.dropLast()), catalog: catalog) }
+}
+
 @Test func earthAssetRoundTripPreservesPreparedDetail() async throws
 {
     let parent = try preparationParent()
@@ -69,6 +86,7 @@ private func adjacentBlocks(_ parent: URL, blended: Bool = false) async throws -
     let result = try await exporter.export(plan: plan, directoryURL: parent.appendingPathComponent("Adjacent.messearth"))
     let manifest = try Data(contentsOf: result.appendingPathComponent(EarthAssetCatalog.manifestName))
     let catalog = try EarthAssetCatalog(manifestData: manifest, expectedSHA256: plan.manifestSHA256)
+    try checkPreview(result, catalog: catalog)
     #expect(plan.coversEntireSource && plan.regionCount == 2)
     #expect(catalog.manifest.sourceSHA256 == collection.sourceIdentifier)
     #expect(catalog.manifest.attributions == ["MessEarthKit reference fixture"])
@@ -122,6 +140,7 @@ private func adjacentBlocks(_ parent: URL, blended: Bool = false) async throws -
     let root = try await exporter.exportCity(collection: collection, directoryURL: destination)
     let manifest = try Data(contentsOf: root.appendingPathComponent(EarthAssetCatalog.manifestName))
     let catalog = try EarthAssetCatalog(manifestData: manifest)
+    try checkPreview(root, catalog: catalog)
     #expect(catalog.manifest.version == 3)
     #expect(catalog.manifest.regions.count == 2)
     for (index, region) in catalog.manifest.regions.enumerated()

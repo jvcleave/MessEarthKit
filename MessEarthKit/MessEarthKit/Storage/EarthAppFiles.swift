@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ImageIO
 import MessEarthKit
 
 enum EarthAppFilesError: Error, Equatable, LocalizedError, Sendable
@@ -797,6 +798,40 @@ actor EarthAppFiles
         guard let values = try attributes(marker) else { return false }
         guard values[.type] as? FileAttributeType == .typeRegular else { throw EarthAppFilesError.invalidLocation }
         return true
+    }
+
+    /// Finder icons are optional filesystem metadata. A volume that cannot
+    /// store one still has the complete published package and its PNG.
+    func setCityIcon(_ package: URL) async
+    {
+        let thumbnail = package.appendingPathComponent("thumbnail.png", isDirectory: false)
+        guard let source = CGImageSourceCreateWithURL(thumbnail as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 512,
+                  kCGImageSourceShouldCacheImmediately: true,
+              ] as CFDictionary),
+              let context = CGContext(
+                  data: nil,
+                  width: 512,
+                  height: 512,
+                  bitsPerComponent: 8,
+                  bytesPerRow: 0,
+                  space: CGColorSpaceCreateDeviceRGB(),
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else { return }
+        let bounds = CGRect(x: 0, y: 0, width: 512, height: 512)
+        let size = CGSize(width: image.width, height: image.height)
+        let scale = min(bounds.width / size.width, bounds.height / size.height)
+        let rect = bounds.insetBy(dx: (bounds.width - size.width * scale) / 2, dy: (bounds.height - size.height * scale) / 2)
+        context.clear(bounds)
+        context.draw(image, in: rect)
+        guard let icon = context.makeImage() else { return }
+        await MainActor.run
+        {
+            let picture = NSImage(cgImage: icon, size: bounds.size)
+            _ = NSWorkspace.shared.setIcon(picture, forFile: package.path, options: [])
+        }
     }
 
     func reveal(_ url: URL) async

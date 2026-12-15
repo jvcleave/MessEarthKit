@@ -112,7 +112,7 @@ struct EarthExportFilename: Codable, Equatable, Sendable
             request: request,
             detail: .high,
             format: .optimizedGLB,
-            options: .init(includeNormals: false)
+            options: EarthExportFormat.defaultOptions
         )
         return name.isEmpty ? "Choose at least one field" : name + ".glb"
     }

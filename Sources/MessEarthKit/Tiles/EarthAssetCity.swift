@@ -134,10 +134,11 @@ struct EarthAssetCity
         )
         let catalog = try EarthAssetCatalog(manifestData: manifest)
         guard catalog.packs.count == packID else { throw EarthAssetExportError.invalidDelivery }
+        let preview = EarthAssetPreviewWriter(bounds: catalog.bounds)
         for region in regions
         {
             let bytes = try read(files, name: region.overview.name, count: region.overview.byteCount)
-            _ = try catalog.decode(bytes, regionID: region.id, level: .overview)
+            try preview.draw(catalog.decode(bytes, regionID: region.id, level: .overview))
         }
         for archive in catalog.packs
         {
@@ -148,6 +149,7 @@ struct EarthAssetCity
             }
         }
         try files.write(manifest, to: EarthAssetCatalog.manifestName)
+        try preview.write(name: destination.deletingPathExtension().lastPathComponent, catalog: catalog, files: files)
         let current = try EarthAssetExporter.checkedIndex(collection)
         for (id, hash) in roots { try EarthAssetExporter.verifyModel(current, id: id, rootHash: hash) }
         try Task.checkCancellation()

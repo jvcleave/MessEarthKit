@@ -1,6 +1,6 @@
 # Input fields and form design
 
-Use the same compact field in the navigator, inspectors, sheets, map search, preview and Settings. The City Package example establishes the order of information. Keep experimental status in plain text without a badge.
+Use the same compact field in the navigator, inspectors, sheets, map search, preview and Settings. The City Package example establishes the order of information.
 
 ## Proposed SwiftUI components
 
@@ -25,6 +25,6 @@ Share a rounded outline, native text background, small insets and a stronger key
 
 ## City Package parity
 
-Keep a separate City Package disclosure for a downloaded variant. Describe the experimental full capture with native detail and three simplified levels, requiring opaque, unlit materials. Show Package name, Use Auto Name, the fixed .messearth suffix, validation, and a reminder that the folder is saved outside project history. A full-width Export City Package action opens the destination chooser.
+Keep a separate City Package disclosure for a downloaded variant. Describe the full capture with native detail and three simplified levels, requiring opaque, unlit materials. Show Package name, Use Auto Name, the fixed .messearth suffix, validation, and a reminder that the folder is saved outside project history. A full-width Export City Package action opens the destination chooser.
 
 Keep existing destination checks, progress, cancellation, verification and Finder reveal. A successful export may show its last filename for that variant in memory only. Cancellation and failure must never report a new success. Do not enqueue the package or register it in managed history.

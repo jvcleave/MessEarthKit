@@ -9,6 +9,8 @@ enum EarthExportFormat: String, Codable, CaseIterable, Identifiable, Sendable
     case glb = "GLB"
     case optimizedGLB = "Optimized GLB"
 
+    static let defaultOptions = EarthExportOptions(includeNormals: false, includeVertexColors: false)
+
     var id: Self { self }
     var isGLB: Bool { self == .glb || self == .optimizedGLB }
     var isOptimized: Bool { self == .optimizedGLB || self == .optimizedUSDZ }

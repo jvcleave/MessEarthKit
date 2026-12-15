@@ -9,28 +9,70 @@ struct EarthPlaceNames: Sendable
     let city: String?
     let district: String?
     let region: String?
+    let street: String?
+    let state: String?
+
+    init(city: String?, district: String?, region: String?, street: String? = nil, state: String? = nil)
+    {
+        self.city = Self.label(city)
+        self.district = Self.label(district)
+        self.region = Self.label(region) ?? Self.label(state)
+        self.street = Self.label(street)
+        self.state = Self.label(state)
+    }
+
+    init(address: CLPlacemark, city: String? = nil)
+    {
+        self.init(
+            city: city ?? address.locality,
+            district: address.subLocality,
+            region: address.subAdministrativeArea,
+            street: address.thoroughfare,
+            state: address.administrativeArea
+        )
+    }
+
+    private static func label(_ raw: String?) -> String?
+    {
+        guard let value = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !value.isEmpty, value.utf8.count <= 384 else { return nil }
+        return value
+    }
+
+    private func qualified(_ place: String?, by locality: String?) -> String?
+    {
+        guard let place, let locality, place.caseInsensitiveCompare(locality) != .orderedSame else { return nil }
+        return "\(place), \(locality)"
+    }
 
     func choices(area: EarthLocationArea, search: EarthMapSearchResult?) -> [EarthLocationName]
     {
         let extent = max(Double(area.widthMeters) ?? 0, Double(area.heightMeters) ?? 0)
-        var landmark: String?
+        var searchTitle: String?
         if let search, (try? EarthMapSearchResult.coordinates(search.address)) == nil,
            let geometry = try? EarthMapAreaGeometry(area: area)
         {
             let point = MKMapPoint(CLLocationCoordinate2D(latitude: search.origin.latitude, longitude: search.origin.longitude))
             if geometry.rect.contains(point)
-            { landmark = search.title.components(separatedBy: " · ").first }
+            { searchTitle = search.title }
         }
+        let landmark = Self.label(searchTitle?.components(separatedBy: " · ").first)
         let ordered: [String?]
         if extent <= 500 { ordered = [landmark, district, city, region] }
         else if extent <= 5000 { ordered = [district, city, region, landmark] }
         else { ordered = [city, region, district, landmark] }
+        // Keep the area-aware recommendation ahead of fixed, editable alternatives.
+        let ranked = ordered.compactMap { $0 }.map
+        { value -> EarthLocationName in
+            value == city ? .automatic(city: value) : .custom(value)
+        }
+        let alternatives = [searchTitle, street, qualified(street, by: city), qualified(district, by: city),
+                            city, qualified(city, by: state ?? region), state]
+        let fixed = alternatives.compactMap(Self.label).map(EarthLocationName.custom)
         var seen = Set<String>()
-        return ordered.compactMap
-        { raw in
-            guard let value = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty,
-                  value.utf8.count <= 384, seen.insert(value.lowercased()).inserted else { return nil }
-            return value == city ? .automatic(city: value) : .custom(value)
+        return (ranked + fixed).filter
+        { name in
+            seen.insert(name.title(area: area).lowercased()).inserted
         }
     }
 }
@@ -74,9 +116,7 @@ final class EarthCityLookup
                     { items, error in
                         if let error { continuation.resume(throwing: error); return }
                         guard let item = items?.first else { continuation.resume(throwing: EarthLocationNamingError.cityUnavailable); return }
-                        let address = item.placemark
-                        continuation.resume(returning: EarthPlaceNames(city: item.addressRepresentations?.cityName ?? address.locality,
-                                                                     district: address.subLocality, region: address.subAdministrativeArea ?? address.administrativeArea))
+                        continuation.resume(returning: EarthPlaceNames(address: item.placemark, city: item.addressRepresentations?.cityName))
                     }
                 }
                 else
@@ -87,8 +127,7 @@ final class EarthCityLookup
                     { placemarks, error in
                         if let error { continuation.resume(throwing: error); return }
                         guard let address = placemarks?.first else { continuation.resume(throwing: EarthLocationNamingError.cityUnavailable); return }
-                        continuation.resume(returning: EarthPlaceNames(city: address.locality, district: address.subLocality,
-                                                                     region: address.subAdministrativeArea ?? address.administrativeArea))
+                        continuation.resume(returning: EarthPlaceNames(address: address))
                     }
                 }
             }

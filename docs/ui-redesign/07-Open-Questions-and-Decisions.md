@@ -52,7 +52,7 @@ Settings controls automatic filename generation. Show a live preview, allow a pe
 
 ### 12 · Default export filename (Option A)
 
-Use the chosen location name, variant detail, an `optimized` marker only for optimized deliveries, and the included channel tags, separated by underscores. The format supplies the extension. An example is `Millennium_Park_High_optimized_geom_vcol_uv_mat_tex.glb`. Leave project name, coordinate and area fields, and date off by default. Use the same pattern on first use and Restore Defaults.
+Use the chosen location name, variant detail, an `optimized` marker only for optimized deliveries, and the included channel tags, separated by underscores. The format supplies the extension. An example is `Millennium_Park_High_optimized_geom_uv_mat_tex.glb`. Leave project name, coordinate and area fields, and date off by default. Use the same pattern on first use and Restore Defaults.
 
 ### 13 · Optional custom variant names with visible detail (Option C)
 
@@ -158,7 +158,7 @@ Use the PDF solely as a concept for organizing content and actions. Use native m
 
 | Topic | Recommendation | What would justify expanding scope |
 |---|---|---|
-| Additional project formats | Preserve exactly four existing delivery choices. Keep separate-model and experimental offline region workflows outside this redesign. | Directory delivery needs explicit packaging, identity, queue, collection, viewer, removal and validation contracts. |
+| Additional project formats | Preserve exactly four existing delivery choices. Keep separate-model and offline region workflows outside this redesign. | Directory delivery needs explicit packaging, identity, queue, collection, viewer, removal and validation contracts. |
 | Editing while jobs run | Allow safe selection and browsing while preserving existing submission and mutation guards. | Editing B's configuration during an active export requires separating project busy gates from immutable per-variant options, with interleaving tests. |
 | Queue scope | Retain one persistent export queue and separate session acquisition activity. Include Show Source. | Pause checkpoints, resume, automatic retries and new bulk removal require explicit semantics. Existing Retry and Remove Checked cover many cases. |
 | Project discovery | Add filter, counts, last modification and clear failures. Retain managed library opening. | Recently opened, folder import, full disk totals and explicit relinking are separate data features. |

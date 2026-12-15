@@ -30,7 +30,7 @@ enum EarthModelExportMode: String, CaseIterable, Identifiable
 final class EarthModelExportViewModel
 {
     private(set) var mode = EarthModelExportMode.separate
-    private(set) var options = EarthExportOptions(includeNormals: false)
+    private(set) var options = EarthExportFormat.defaultOptions
     private(set) var optimization = EarthExportOptimizationSettings()
     private(set) var isLoading = false
     private(set) var summary = ""

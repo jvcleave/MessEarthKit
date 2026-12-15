@@ -30,8 +30,11 @@ remain independent of its concrete file owner.
 For a city export, `EarthAppFiles` authorizes a user-selected writable folder
 outside the managed root. The export service retains that access through
 publication and Finder reveal. The SDK stages beside the new `.messearth`
-directory and refuses to replace existing content. The app stores no bookmark,
-queue entry or export history record for this external directory.
+directory and refuses to replace existing content. The example app exports
+the `com.jvclabs.messearth` package type. After publication the file owner
+uses `thumbnail.png` for a custom Finder icon where the volume supports it.
+The icon is optional filesystem metadata. The app stores no bookmark, queue
+entry or export history record for this external directory.
 
 ## Managed locations
 

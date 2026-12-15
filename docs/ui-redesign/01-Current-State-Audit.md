@@ -99,6 +99,6 @@ flowchart LR
 
 ## Scope and performance evidence
 
-Reachability matters. `EarthWorkspaceViewModel` and the views for individual model selection, separate model delivery, cost, custom detail, local import and manual preparation have code but no route from the current scenes. Shared helpers still have live callers. The working tree's `EarthAssetExporter.swift` is an experimental SDK directory delivery without a project format, history type, queue entry or viewer. See [scope decisions](07-Open-Questions-and-Decisions.md).
+Reachability matters. `EarthWorkspaceViewModel` and the views for individual model selection, separate model delivery, cost, custom detail, local import and manual preparation have code but no route from the current scenes. Shared helpers still have live callers. The working tree's `EarthAssetExporter.swift` is an SDK directory delivery without a project format, history type, queue entry or viewer. See [scope decisions](07-Open-Questions-and-Decisions.md).
 
 Confirmed work includes eager history reads for retained owners, whole-project status reads including prior journals, repeated flattening of `locations` through `captures` and per-row history filtering, continuous camera conversion and two rendering passes. The existing metadata actors keep heavy file work away from view bodies. No measured bottleneck, leak or frame-rate regression is established. Test these paths before adding caching or concurrency. [Validation](06-Testing-and-Validation.md) covers the evidence still needed.
