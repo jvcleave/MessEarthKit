@@ -25,10 +25,12 @@ enum EarthProjectExportField: String, CaseIterable, Identifiable
 @Observable
 final class EarthProjectExportViewModel
 {
+    @ObservationIgnored var onPublication: ((EarthProjectExportRecord) -> Void)?
     private(set) var isLoading = false
     private(set) var isLoadingHistory = false
     private(set) var isManagingHistory = false
     private(set) var isAddingToQueue = false
+    var cancellationTitle: String { cancelQueued == nil ? "Cancel Export" : "Stop Queue" }
     var isBusy: Bool { isLoading || isManagingHistory || isAddingToQueue }
     private(set) var variantID: UUID?
     private(set) var status = ""
@@ -37,6 +39,16 @@ final class EarthProjectExportViewModel
     private(set) var managementError: String?
     private(set) var history: [EarthProjectExportItem] = []
     private(set) var unrecordedExport: EarthProjectExportRecord?
+    private var manualNames: [UUID: String] = [:]
+
+    func manualName(for id: UUID) -> String? { manualNames[id] }
+
+    func setManualName(_ value: String?, for id: UUID)
+    {
+        guard !isBusy else { return }
+        manualNames[id] = value
+    }
+
     private var formats: [UUID: EarthExportFormat] = [:]
     private var optimizationChoices: [UUID: EarthExportOptimizationSettings] = [:]
     private var choices: [UUID: EarthGLBExportOptions] = [:]
@@ -51,8 +63,12 @@ final class EarthProjectExportViewModel
 
     var projectID: UUID { service.projectID }
 
-    // Map delivery omits generated normals; SDK callers retain their own choice.
-    func options(for variantID: UUID) -> EarthGLBExportOptions { choices[variantID] ?? EarthGLBExportOptions(includeNormals: false) }
+    // Keep the GLB preference intact when a USDZ format restricts the available channels.
+    private func requestedOptions(for variantID: UUID) -> EarthExportOptions
+    { choices[variantID] ?? EarthExportOptions(includeNormals: false) }
+
+    func options(for variantID: UUID) -> EarthExportOptions
+    { format(for: variantID).deliveryOptions(requestedOptions(for: variantID)) }
 
     func format(for variantID: UUID) -> EarthExportFormat { formats[variantID] ?? .glb }
     func optimization(for variantID: UUID) -> EarthExportOptimizationSettings { optimizationChoices[variantID] ?? .init() }
@@ -72,7 +88,8 @@ final class EarthProjectExportViewModel
     func setOption(_ field: EarthProjectExportField, included: Bool, variantID: UUID)
     {
         guard !isBusy else { return }
-        var value = options(for: variantID)
+        guard field != .vertexColors || format(for: variantID).supportsVertexColors else { return }
+        var value = requestedOptions(for: variantID)
         value[keyPath: field.keyPath] = included
         switch field
         {
@@ -128,6 +145,7 @@ final class EarthProjectExportViewModel
 
     func export(
         variantID: UUID,
+        submittedName: String? = nil,
         saveEdits: @escaping @MainActor () async throws -> Void,
         onFinished: @escaping @MainActor () async -> Void
     )
@@ -151,7 +169,7 @@ final class EarthProjectExportViewModel
             {
                 try await saveEdits()
                 try Task.checkCancellation()
-                let result = try await service.export(variantID: variantID, options: requestedOptions, format: requestedFormat, optimization: requestedOptimization)
+                let result = try await service.export(variantID: variantID, options: requestedOptions, format: requestedFormat, optimization: requestedOptimization, submittedName: submittedName)
                 { [weak self] progress in
                     Task
                     { @MainActor [weak self] in
@@ -170,6 +188,7 @@ final class EarthProjectExportViewModel
                 }
                 guard let self else { return }
                 // A completed publication is durable even after a simultaneous Cancel.
+                onPublication?(result.output)
                 status = result.infoWarning ?? "Exported \(requestedFormat.rawValue)"
                 do { history = try await service.exports(); historyError = nil }
                 catch { historyError = error.localizedDescription }
@@ -189,7 +208,7 @@ final class EarthProjectExportViewModel
         }
     }
 
-    func addToQueue(variantID: UUID, queue: EarthExportQueue, saveEdits: @escaping @MainActor () async throws -> Void)
+    func addToQueue(variantID: UUID, queue: EarthExportQueue, submittedName: String? = nil, saveEdits: @escaping @MainActor () async throws -> Void)
     {
         guard !isBusy, !isLoadingHistory, queue.canEdit else { return }
         let requestedOptions = options(for: variantID)
@@ -205,7 +224,7 @@ final class EarthProjectExportViewModel
             do
             {
                 try await saveEdits()
-                let request = try await service.queuedRequest(variantID: variantID, options: requestedOptions, format: requestedFormat, optimization: requestedOptimization)
+                let request = try await service.queuedRequest(variantID: variantID, options: requestedOptions, format: requestedFormat, optimization: requestedOptimization, submittedName: submittedName)
                 guard queue.canEdit else { throw EarthProjectCaptureError.workInProgress }
                 if queue.containsPending(request) { status = "Already queued" }
                 else if queue.enqueue(request) { status = "Added to queue" }
@@ -234,6 +253,7 @@ final class EarthProjectExportViewModel
             try Task.checkCancellation()
             let request = entry.request
             let result = try await service.export(variantID: request.variantID, options: request.options, format: request.format, optimization: request.optimization, queuedRequest: request, exportID: exportID, progress: progress)
+            onPublication?(result.output)
             status = result.infoWarning ?? "Exported \(request.format.rawValue)"
             do { history = try await service.exports(); historyError = nil }
             catch { historyError = error.localizedDescription }

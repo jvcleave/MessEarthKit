@@ -1,4 +1,5 @@
 import Foundation
+import Metal
 import MessEarthKit
 import Observation
 
@@ -19,6 +20,15 @@ final class EarthRegionPreviewViewModel
     private(set) var displayMode = EarthPreviewDisplayMode.wireframe
     private(set) var usesAutomaticMemoryBudget = true
     private(set) var customMemoryBudgetGiB = "1"
+    private(set) var memoryReport: EarthPreviewMemoryReport?
+    var canSkipTextures: Bool
+    {
+        guard displayMode.usesTextures, let report = memoryReport, let estimate = report.estimate,
+              estimate.textureBytes > 0 else { return false }
+        let available = report.budget.limitBytes - report.budget.viewportReserveBytes
+        return available >= report.budget.existingBytes && estimate.geometryBytes <= available - report.budget.existingBytes
+    }
+
     private(set) var memoryBudgetError: String?
     @ObservationIgnored private(set) var renderer: EarthPreviewRenderer?
     @ObservationIgnored private let service: EarthRegionPreviewService
@@ -33,6 +43,14 @@ final class EarthRegionPreviewViewModel
     @ObservationIgnored private var displayedMode: EarthPreviewDisplayMode?
 
     init(service: EarthRegionPreviewService) { self.service = service }
+
+    var appliedBudget: String?
+    {
+        guard hasPreview, let renderer, let displayedMemoryLimit,
+              let bytes = try? displayedMemoryLimit.resolvedBytes(recommendedWorkingSetSize: renderer.device.recommendedMaxWorkingSetSize)
+        else { return nil }
+        return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .memory)
+    }
 
     func setDisplayMode(_ mode: EarthPreviewDisplayMode, collection: EarthPreparedCollection)
     {
@@ -136,9 +154,8 @@ final class EarthRegionPreviewViewModel
                     displayedCollectionURL = collection.directoryURL
                     displayedMemoryLimit = requestedMemoryLimit
                     displayedMode = requestedMode
-                    let dimensions = result.scene.bounds.dimensions
                     let label = partOffset.map { "Part \($0 + 1) of \(collection.modelCount)" } ?? "Downloaded region"
-                    summary = String(format: "\(label) · %.1f × %.1f × %.1f m", dimensions.x, dimensions.y, dimensions.z)
+                    summary = label + " · " + result.scene.bounds.dimensionLabel
                     attribution = result.scene.attributions.joined(separator: "; ")
                     appearanceNotice = result.appearancePolicy == .optimizedCopy
                         ? "Optimized copy · Distant textures and lighting on split surfaces may differ."
@@ -150,8 +167,10 @@ final class EarthRegionPreviewViewModel
             catch is CancellationError { self?.status = "Preview cancelled · download retained" }
             catch
             {
-                self?.errorMessage = error.localizedDescription
-                self?.status = "Preview Unavailable"
+                guard let self, generation == job else { return }
+                memoryReport = error as? EarthPreviewMemoryReport
+                errorMessage = error.localizedDescription
+                status = "Preview Unavailable"
             }
             guard let self, generation == job else { return }
             isLoading = false
@@ -181,6 +200,7 @@ final class EarthRegionPreviewViewModel
         attribution = ""
         appearanceNotice = nil
         errorMessage = nil
+        memoryReport = nil
         status = "Preview Unavailable"
     }
 

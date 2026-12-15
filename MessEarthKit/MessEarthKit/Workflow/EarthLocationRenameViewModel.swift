@@ -13,6 +13,9 @@ final class EarthLocationRenameViewModel: Identifiable
     private(set) var isSaving = false
     private(set) var didSave = false
     private(set) var errorMessage: String?
+    private(set) var suggestions: [EarthLocationName] = []
+    var area: EarthLocationArea { location.area }
+    private let lookup: @MainActor () async throws -> [EarthLocationName]
     private var proposedName: EarthLocationName
     @ObservationIgnored private let projectID: UUID
     @ObservationIgnored private let location: EarthLocationRecord
@@ -22,11 +25,12 @@ final class EarthLocationRenameViewModel: Identifiable
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var generation = UUID()
 
-    init(projectID: UUID, location: EarthLocationRecord, store: EarthProjectStore, onSaved: @escaping @MainActor (EarthProjectRecord) -> Void)
+    init(projectID: UUID, location: EarthLocationRecord, store: EarthProjectStore, lookup: (@MainActor () async throws -> [EarthLocationName])? = nil, onSaved: @escaping @MainActor (EarthProjectRecord) -> Void)
     {
         self.projectID = projectID
         self.location = location
         self.store = store
+        self.lookup = lookup ?? { [store, location] in [try await store.automaticLocationName(center: location.area.center)] }
         self.onSaved = onSaved
         name = location.title
         proposedName = location.name
@@ -41,6 +45,15 @@ final class EarthLocationRenameViewModel: Identifiable
         errorMessage = nil
     }
 
+    func choose(_ choice: EarthLocationName)
+    {
+        guard !isSaving else { return }
+        cancelLookup()
+        proposedName = choice
+        name = choice.title(area: area)
+        errorMessage = nil
+    }
+
     func useAutomaticName()
     {
         guard !isSaving else { return }
@@ -49,15 +62,14 @@ final class EarthLocationRenameViewModel: Identifiable
         errorMessage = nil
         let job = generation
         lookupTask = Task
-        { [weak self, store, location] in
+        { [weak self, lookup] in
             do
             {
-                let value = try await store.automaticLocationName(center: location.area.center)
+                let values = try await lookup()
                 guard let self, generation == job, !Task.isCancelled else { return }
-                proposedName = value
-                name = value.title(area: location.area)
-                isResolving = false
-                lookupTask = nil
+                suggestions = values
+                guard let value = values.first else { throw EarthLocationNamingError.cityUnavailable }
+                choose(value)
             }
             catch
             {

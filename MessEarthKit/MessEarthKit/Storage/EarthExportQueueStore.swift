@@ -18,6 +18,8 @@ struct EarthQueuedExportRequest: Codable, Equatable, Sendable
     let format: EarthExportFormat
     let optimization: EarthExportOptimizationSettings
 
+    var submittedName: String?
+
     var settingsSummary: String
     {
         var contents = ["Geometry"]
@@ -42,6 +44,7 @@ struct EarthQueuedExportRequest: Codable, Equatable, Sendable
               detail.errorMeters == source.request.maximumGeometricErrorMeters,
               !options.includeTextures || (options.includeTextureCoordinates && options.includeMaterials)
         else { throw EarthAppFilesError.invalidMetadata }
+        if let submittedName { _ = try EarthExportFilename.validated(submittedName, format: format) }
         try locationName.validate()
         _ = try EarthCaptureIdentity(locationName: locationTitle, request: source.request, detailName: detail.rawValue)
         if format == .optimizedGLB { _ = try optimization.meshProfile() }
@@ -52,7 +55,7 @@ struct EarthQueuedExportRequest: Codable, Equatable, Sendable
     {
         projectID == other.projectID && variantID == other.variantID && source == other.source
             && locationName == other.locationName && preparationProfile == other.preparationProfile
-            && options == other.options && format == other.format
+            && submittedName == other.submittedName && options == other.options && format == other.format
             && (!format.isOptimized || optimization == other.optimization)
     }
 }

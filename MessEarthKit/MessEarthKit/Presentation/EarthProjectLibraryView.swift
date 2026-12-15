@@ -35,10 +35,27 @@ enum EarthDeletionTarget: Sendable
 @Observable
 final class EarthProjectLibraryViewModel
 {
+    let sharing: EarthShareCoordinator
+    let thumbnails = EarthProjectThumbnailService()
     let navigation = EarthProjectNavigation()
     let exportViewer: EarthExportViewerViewModel
     let exportQueue: EarthExportQueue
-    var path: [EarthAppRoute] { get { navigation.path } set { navigation.path = newValue } }
+    var path: [EarthAppRoute]
+    {
+        get { navigation.path }
+        set
+        {
+            if case let .project(id) = navigation.path.last, newValue != navigation.path,
+               let owner = owners[id], owner.hasAreaDraft
+            {
+                owner.leaveArea { [weak self] in
+                    guard let self, navigation.path.last == .project(id) else { return }
+                    navigation.path = newValue
+                }
+            }
+            else { navigation.path = newValue }
+        }
+    }
     let settings: EarthSettingsViewModel
     private(set) var projects: [EarthProjectViewModel] = []
     private(set) var failures: [EarthProjectLoadFailure] = []
@@ -61,11 +78,49 @@ final class EarthProjectLibraryViewModel
     init(files: EarthAppFiles, usageStore: EarthRequestUsageStore)
     {
         self.files = files
+        sharing = EarthShareCoordinator(files: files)
         exportViewer = EarthExportViewerViewModel(service: EarthExportViewerService(files: files))
         exportQueue = EarthExportQueue(files: files)
         store = EarthProjectStore(files: files)
         settings = EarthSettingsViewModel(files: files, usageStore: usageStore)
         reload()
+    }
+
+    private(set) var recent: [EarthRecentOperation] = []
+
+    func clearRecent() { recent.removeAll() }
+
+    private func remember(_ item: EarthRecentOperation)
+    {
+        recent.removeAll { $0.id == item.id }
+        recent.insert(item, at: 0)
+        if recent.count > 10 { recent.removeLast() }
+    }
+
+    private func retain(_ owner: EarthProjectViewModel)
+    {
+        owners[owner.id] = owner
+        owner.onPreparation = { [weak self, id = owner.id] variant in
+            self?.remember(.init(id: variant.capture.id, projectID: id, variantID: variant.id, isExport: false))
+        }
+        owner.export.onPublication = { [weak self, id = owner.id] record in
+            self?.remember(.init(id: record.id, projectID: id, variantID: record.variantID, isExport: true))
+        }
+    }
+
+    func showSource(projectID: UUID, variant: EarthProjectCaptureVariant, preview: Bool = false)
+    {
+        guard !isDeleting, !isMovingStorage else { return }
+        let reveal: @MainActor () -> Void = { [weak self] in
+            guard let self, let project = owners[projectID], project.canChangeWorkspaceSelection,
+                  project.captures.contains(where: { $0.id == variant.id && $0.capture.id == variant.capture.id }) else { return }
+            project.workspace.select(.variant(locationID: variant.locationID, variantID: variant.id), in: project.locations)
+            project.workspace.revealInspector()
+            path = [.project(projectID)]
+            if preview { showPreview(projectID, captureID: variant.id) }
+        }
+        if case let .project(id) = path.last, let active = owners[id] { active.leaveArea(then: reveal) }
+        else { reveal() }
     }
 
     func project(id: UUID) -> EarthProjectViewModel? { owners[id] }
@@ -80,7 +135,7 @@ final class EarthProjectLibraryViewModel
 
     var canMoveStorage: Bool
     {
-        canRequestDeletion && settings.canMoveStorage && !exportViewer.isLoading && !exportQueue.isBusy
+        canRequestDeletion && !sharing.isBusy && settings.canMoveStorage && !exportViewer.isLoading && !exportQueue.isBusy
             && !downloadQueue.hasActiveWork
             && owners.values.allSatisfy(\.canMoveStorage)
     }
@@ -134,11 +189,12 @@ final class EarthProjectLibraryViewModel
             do
             {
                 let library = try await store.library()
+                await settings.waitForSettings()
                 var values: [EarthProjectViewModel] = []
                 for opened in library.projects
                 {
                     let owner = owners[opened.record.id] ?? EarthProjectViewModel(opened: opened, store: store, appFiles: files, settings: settings, downloadQueue: downloadQueue, preparationGate: preparationGate)
-                    owners[owner.id] = owner
+                    retain(owner)
                     values.append(owner)
                 }
                 projects = values
@@ -149,9 +205,26 @@ final class EarthProjectLibraryViewModel
         }
     }
 
+    var canOpenLibraryTools: Bool
+    {
+        navigation.supportsLibraryTools && !isMovingStorage && !isDeleting && !isCreating && deletionTarget == nil
+    }
+
+    var canCreateProject: Bool { canOpenLibraryTools && canStartWork && !isLoading }
+
     func newProject()
     {
-        guard canStartWork, !isCreating, !isLoading else { return }
+        guard canCreateProject else { return }
+        if case let .project(id) = path.last, let active = owners[id], active.hasAreaDraft
+        {
+            let revision = navigation.revision
+            active.leaveArea { [weak self] in
+                guard let self, navigation.revision == revision else { return }
+                newProject()
+            }
+            return
+        }
+        let revision = navigation.revision
         isCreating = true
         createTask = Task
         { [weak self, store] in
@@ -161,10 +234,10 @@ final class EarthProjectLibraryViewModel
             {
                 let record = try await store.create()
                 let owner = EarthProjectViewModel(opened: .init(record: record, archive: nil, prepared: nil), store: store, appFiles: files, settings: settings, downloadQueue: downloadQueue, preparationGate: preparationGate)
-                owners[owner.id] = owner
+                retain(owner)
                 projects.insert(owner, at: 0)
                 errorMessage = nil
-                path.append(.project(owner.id))
+                if navigation.revision == revision { path = [.project(owner.id)] }
             }
             catch { errorMessage = error.localizedDescription }
         }
@@ -176,11 +249,11 @@ final class EarthProjectLibraryViewModel
         path.append(.project(id))
     }
 
-    func showSettings() { path.append(.settings) }
+    func showSettings() { if canOpenLibraryTools { path.append(.settings) } }
 
-    func showExportQueue() { path.append(.exportQueue) }
+    func showExportQueue() { if canOpenLibraryTools { path.append(.exportQueue) } }
 
-    func isExportQueued(_ projectID: UUID, variantID: UUID) -> Bool
+    func isExportQueued(_ projectID: UUID, variantID: UUID, submittedName: String) -> Bool
     {
         guard let owner = owners[projectID], let variant = owner.captures.first(where: { $0.id == variantID }),
               let location = owner.locations.first(where: { $0.id == variant.locationID }),
@@ -198,15 +271,35 @@ final class EarthProjectLibraryViewModel
             preparationProfile: profile,
             options: owner.export.options(for: variantID),
             format: owner.export.format(for: variantID),
-            optimization: owner.export.optimization(for: variantID)
+            optimization: owner.export.optimization(for: variantID),
+            submittedName: submittedName
         )
         return exportQueue.containsPending(request)
     }
 
-    func addExportToQueue(_ projectID: UUID, variantID: UUID)
+    func addExportToQueue(_ projectID: UUID, variantID: UUID, submittedName: String)
     {
         guard canStartWork else { return }
-        owners[projectID]?.addExportToQueue(variantID, queue: exportQueue)
+        owners[projectID]?.addExportToQueue(variantID, queue: exportQueue, submittedName: submittedName)
+    }
+
+    func queueSource(_ request: EarthQueuedExportRequest) -> EarthProjectCaptureVariant?
+    {
+        owners[request.projectID]?.locations.first { $0.id == request.locationID }?.variants.first
+        { $0.id == request.variantID && $0.capture == request.source }
+    }
+
+    func queueSourceTitle(_ request: EarthQueuedExportRequest) -> String?
+    {
+        guard let owner = owners[request.projectID], let location = owner.locations.first(where: { $0.id == request.locationID }),
+              let variant = queueSource(request) else { return nil }
+        return [owner.displayTitle, location.displayTitle, location.variantLabel(variant)].joined(separator: " · ")
+    }
+
+    func showQueueSource(_ request: EarthQueuedExportRequest)
+    {
+        guard let variant = queueSource(request) else { return }
+        showSource(projectID: request.projectID, variant: variant)
     }
 
     func startExportQueue()
@@ -248,8 +341,9 @@ final class EarthProjectLibraryViewModel
     func requestCaptureDeletion(_ projectID: UUID, captureID: UUID)
     {
         guard canDeleteCapture(projectID, captureID: captureID), let owner = owners[projectID],
-              let variant = owner.captures.first(where: { $0.id == captureID }) else { return }
-        deletionTarget = .variant(projectID: projectID, captureID: captureID, title: variant.title)
+              let variant = owner.captures.first(where: { $0.id == captureID }),
+              let parent = owner.locations.first(where: { $0.id == variant.locationID }) else { return }
+        deletionTarget = .variant(projectID: projectID, captureID: captureID, title: parent.displayTitle + " · " + parent.variantLabel(variant))
     }
 
     func requestLocationDeletion(_ projectID: UUID, locationID: UUID)
@@ -278,6 +372,8 @@ final class EarthProjectLibraryViewModel
                         if let owner = owners[id] { try await owner.deleteProject() }
                         else { try await store.deleteProject(id: id) }
                         owners[id] = nil
+                        recent.removeAll { $0.projectID == id }
+                        settings.setWorkspace(nil, projectID: id)
                         projects.removeAll { $0.id == id }
                         failures.removeAll { $0.id == id }
                         path.removeAll
@@ -312,7 +408,7 @@ final class EarthProjectLibraryViewModel
 
     func download(_ id: UUID, captureID: UUID)
     {
-        guard canStartWork, let owner = owners[id], owner.areaAdjustment == nil else { return }
+        guard canStartWork, let owner = owners[id], !owner.hasAreaDraft else { return }
         owner.enqueueDownload(captureID)
     }
 
@@ -328,9 +424,11 @@ final class EarthProjectLibraryViewModel
             return
         }
         let ticket = navigation.ticket(route: .project(id))
+        let revision = owner.workspace.revision
         owner.selectCapture(captureID)
         { [weak self, weak owner] in
-            guard let self, owner?.downloads.archive?.state == .downloaded,
+            guard let self, let owner, owner.workspace.revision == revision,
+                  owner.selectedCaptureID == captureID, owner.downloads.archive?.state == .downloaded,
                   navigation.advance(ticket, to: .preview(id)) else { return }
             prepareOrRenderIfVisible(id)
         }
@@ -361,16 +459,58 @@ final class EarthProjectLibraryViewModel
 struct EarthProjectLibraryView: View
 {
     @Bindable var viewModel: EarthProjectLibraryViewModel
+    @State private var query = ""
+    @State private var sort: ProjectSort = .modified
+    @FocusState private var filtering: Bool
+    @FocusState private var focusedProject: UUID?
+
+    private enum ProjectSort: String, CaseIterable
+    {
+        case modified = "Last Modified"
+        case name = "Name"
+    }
+
+    private var matches: [EarthProjectViewModel]
+    {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return viewModel.projects.filter
+        { project in
+            term.isEmpty || project.displayTitle.localizedStandardContains(term)
+                || project.savedQuery.localizedStandardContains(term)
+                || project.locations.contains { $0.displayTitle.localizedStandardContains(term) }
+        }.sorted
+        { lhs, rhs in
+            if sort == .modified, lhs.modifiedAt != rhs.modifiedAt { return lhs.modifiedAt > rhs.modifiedAt }
+            let order = lhs.displayTitle.localizedStandardCompare(rhs.displayTitle)
+            return order == .orderedSame ? lhs.id.uuidString < rhs.id.uuidString : order == .orderedAscending
+        }
+    }
+
+    private func focusField() { filtering = true }
 
     var body: some View
     {
         NavigationStack(path: $viewModel.path)
         {
-            projectsList
+            projectsLibrary
+                .searchable(text: $query, prompt: "Projects, locations, or searches")
+                .searchFocused($filtering)
+                .focusedSceneValue(\.earthFilter, viewModel.path.isEmpty ? EarthMenuAction(perform: focusField) : nil)
                 .navigationTitle("Projects")
                 .toolbar
                 {
-                    ToolbarItem(placement: .primaryAction) { Button("New", systemImage: "plus", action: viewModel.newProject).disabled(!viewModel.canStartWork || viewModel.isCreating || viewModel.isLoading) }
+                    ToolbarItem
+                    {
+                        Menu("Sort Projects", systemImage: "arrow.up.arrow.down")
+                        {
+                            Picker("Sort by", selection: $sort)
+                            {
+                                ForEach(ProjectSort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                            }
+                        }
+                    }
+                    ToolbarItem(placement: .primaryAction) { Button("New Project", systemImage: "plus", action: viewModel.newProject).disabled(!viewModel.canCreateProject) }
+                    ToolbarItem { EarthActivityButton(library: viewModel) }
                     ToolbarItem { Button("Settings", systemImage: "gearshape", action: viewModel.showSettings) }
                 }
                 .navigationDestination(for: EarthAppRoute.self)
@@ -392,6 +532,7 @@ struct EarthProjectLibraryView: View
                     }
                 }
         }
+        .focusedSceneValue(\.earthLibrary, viewModel)
         .onChange(of: viewModel.path) { viewModel.navigationChanged() }
         .alert(
             viewModel.deletionTarget?.confirmationTitle ?? "Delete?",
@@ -405,7 +546,7 @@ struct EarthProjectLibraryView: View
         .frame(minWidth: 720, minHeight: 600)
     }
 
-    private var projectsList: some View
+    private var projectsLibrary: some View
     {
         VStack(spacing: 0)
         {
@@ -444,33 +585,75 @@ struct EarthProjectLibraryView: View
             }
             else
             {
-                List(viewModel.projects)
-                { project in
-                    HStack
+                let projects = matches
+                if projects.isEmpty, !viewModel.projects.isEmpty
+                {
+                    ContentUnavailableView
                     {
-                        Button { viewModel.openProject(project.id) } label: {
-                            HStack
-                            {
-                                VStack(alignment: .leading, spacing: 4)
-                                {
-                                    Text(project.displayTitle).font(.headline)
-                                    if !project.searchAddress.isEmpty { Text(project.searchAddress).font(.caption).foregroundStyle(.secondary) }
-                                }
-                                Spacer()
-                                Text(project.status).foregroundStyle(.secondary)
-                                Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                            }.padding(.vertical, 8).contentShape(Rectangle())
-                        }.buttonStyle(.plain).disabled(viewModel.isDeleting)
-                        Button(role: .destructive) { viewModel.requestProjectDeletion(project.id) } label: { Image(systemName: "trash") }
-                            .buttonStyle(.borderless).help("Delete Project").accessibilityLabel("Delete \(project.displayTitle)")
-                            .disabled(!viewModel.canDeleteProject(project.id))
+                        Label("No Matches", systemImage: "magnifyingglass")
+                    } actions: {
+                        Button("Clear Filter") { query = "" }
                     }
+                }
+                else
+                {
+                    projectGrid(projects)
                 }
             }
             Divider()
-            Button(viewModel.exportQueue.buttonTitle, action: viewModel.showExportQueue)
-                .buttonStyle(.bordered)
-                .padding()
+            HStack
+            {
+                if viewModel.projects.contains(where: { !$0.locations.isEmpty })
+                {
+                    Link("Apple Maps", destination: URL(string: "https://www.apple.com/legal/internet-services/maps/")!)
+                        .font(.caption)
+                }
+                Spacer()
+                Button(viewModel.exportQueue.buttonTitle, action: viewModel.showExportQueue)
+            }.padding()
+        }
+    }
+
+    private func projectGrid(_ projects: [EarthProjectViewModel]) -> some View
+    {
+        GeometryReader
+        { proxy in
+            let columns = max(1, Int((proxy.size.width - 16) / 296))
+            ScrollViewReader
+            { reader in
+                ScrollView
+                {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: columns), spacing: 24)
+                    {
+                        ForEach(projects)
+                        { project in
+                            EarthProjectCardView(project: project, library: viewModel, focus: $focusedProject)
+                            { direction in
+                                guard let index = projects.firstIndex(where: { $0.id == project.id }) else { return }
+                                let offset: Int
+                                switch direction
+                                {
+                                    case .left: offset = -1
+                                    case .right: offset = 1
+                                    case .up: offset = -columns
+                                    case .down: offset = columns
+                                    @unknown default: return
+                                }
+                                guard projects.indices.contains(index + offset) else { return }
+                                let target = projects[index + offset].id
+                                reader.scrollTo(target)
+                                focusedProject = target
+                            }
+                            .id(project.id)
+                        }
+                    }.padding()
+                }
+                .defaultFocus($focusedProject, projects.first?.id)
+                .onChange(of: columns)
+                {
+                    if let focusedProject { reader.scrollTo(focusedProject) }
+                }
+            }
         }
     }
 }

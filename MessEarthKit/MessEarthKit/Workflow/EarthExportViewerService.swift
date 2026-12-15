@@ -27,6 +27,8 @@ struct EarthExportViewerModel: Sendable
     let byteCount: Int
     let vertexCount: Int
     let triangleCount: Int
+    let origin: EarthGeographicOrigin?
+    let delivery: EarthProjectExportItem
 }
 
 struct EarthExportViewerLoad: Sendable
@@ -73,16 +75,24 @@ actor EarthExportViewerService
         let limits = admission.limits
         let capture: EarthCapture
         let format: EarthExportFormat
+        var delivery = EarthProjectExportItem(record: record, fileIsAvailable: true, exportedOptions: nil, contentsError: nil, byteCount: byteCount)
         do
         {
             switch record.format
             {
                 case .glb, .optimizedGLB:
                     capture = try await EarthCaptureImporter(limits: limits).importFile(fileURL: url)
-                    format = try await EarthGLBExporter().exportedOptimization(fileURL: url) == nil ? .glb : .optimizedGLB
+                    let exporter = EarthGLBExporter()
+                    delivery.glbOptimization = try await exporter.exportedOptimization(fileURL: url)
+                    let channels = try await exporter.exportedOptions(fileURL: url)
+                    delivery = EarthProjectExportItem(record: record, fileIsAvailable: true, exportedOptions: channels,
+                                                      contentsError: nil, glbOptimization: delivery.glbOptimization, byteCount: byteCount)
+                    format = delivery.glbOptimization == nil ? .glb : .optimizedGLB
                 case .usdz, .optimizedUSDZ:
                     capture = try await EarthUSDZExportReader(limits: limits).read(fileURL: url)
                     let metadata = try await EarthUSDZExporter().metadata(fileURL: url)
+                    delivery = EarthProjectExportItem(record: record, fileIsAvailable: true, exportedOptions: metadata?.options,
+                                                      contentsError: nil, usdzMetadata: metadata, byteCount: byteCount)
                     format = metadata?.optimization == nil ? .usdz : .optimizedUSDZ
             }
         }
@@ -103,7 +113,9 @@ actor EarthExportViewerService
             format: format,
             byteCount: byteCount,
             vertexCount: capture.vertexCount,
-            triangleCount: capture.triangleCount
+            triangleCount: capture.triangleCount,
+            origin: capture.geographicOrigin,
+            delivery: delivery
         )
     }
 }

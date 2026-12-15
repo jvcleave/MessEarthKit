@@ -9,14 +9,15 @@ struct EarthLocation: Sendable
     let longitude: Double
 }
 
-/// App-owned address lookup; location data crosses into the package as values.
+/// MapKit objects stay in this worker. Each choice retains its own coordinates.
 actor EarthLocationLookup
 {
-    func resolve(address: String) async throws -> EarthLocation
+    func choices(address: String) async throws -> [EarthMapSearchResult]
     {
+        if let result = try EarthMapSearchResult.coordinates(address) { return [result] }
         let request = MKLocalSearch.Request()
         request.naturalLanguageQuery = address
-        request.resultTypes = .address
+        request.resultTypes = [.address, .pointOfInterest]
         let search = MKLocalSearch(request: request)
         let response = try await withTaskCancellationHandler
         {
@@ -25,11 +26,21 @@ actor EarthLocationLookup
             search.cancel()
         }
         try Task.checkCancellation()
-        guard response.mapItems.count == 1, let item = response.mapItems.first
-        else { throw EarthImportError.invalidContent("Address lookup needs one clear match. Refine the address and update the map again.") }
-        let coordinate = item.placemark.coordinate
-        guard CLLocationCoordinate2DIsValid(coordinate)
-        else { throw EarthImportError.invalidContent("Address lookup returned invalid coordinates.") }
-        return EarthLocation(title: item.placemark.title ?? item.name ?? address, latitude: coordinate.latitude, longitude: coordinate.longitude)
+        return try response.mapItems.prefix(6).compactMap
+        { item in
+            let coordinate = item.placemark.coordinate
+            guard CLLocationCoordinate2DIsValid(coordinate) else { return nil }
+            let place = item.placemark.title ?? address
+            let title = item.name.map { place.hasPrefix($0) ? place : $0 + " · " + place } ?? place
+            return try EarthMapSearchResult(address: address, title: title, origin: .init(latitude: coordinate.latitude, longitude: coordinate.longitude))
+        }
+    }
+
+    func resolve(address: String) async throws -> EarthLocation
+    {
+        let results = try await choices(address: address)
+        guard results.count == 1, let result = results.first
+        else { throw EarthImportError.invalidContent("Choose a result or refine the search.") }
+        return EarthLocation(title: result.title, latitude: result.origin.latitude, longitude: result.origin.longitude)
     }
 }

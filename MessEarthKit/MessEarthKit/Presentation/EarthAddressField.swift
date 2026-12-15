@@ -1,67 +1,59 @@
-import AppKit
 import SwiftUI
 
-/// Grouped forms align SwiftUI value fields to the trailing edge. Keep address
-/// entry leading-aligned, and avoid replacing equal text in its live field editor.
-struct EarthAddressField: NSViewRepresentable
+struct EarthAddressField: View
 {
-    let text: String
-    let onChange: (String) -> Void
-    let onSubmit: () -> Void
-    @Environment(\.isEnabled) private var isEnabled
+    let project: EarthProjectViewModel
+    let library: EarthProjectLibraryViewModel
+    @FocusState private var focused: Bool
 
-    func makeCoordinator() -> Coordinator { Coordinator(onChange: onChange, onSubmit: onSubmit) }
+    private func focusField() { focused = true }
 
-    func makeNSView(context: Context) -> NSTextField
+    var body: some View
     {
-        let field = NSTextField(string: text)
-        field.isBezeled = true
-        field.bezelStyle = .roundedBezel
-        field.drawsBackground = true
-        field.font = .systemFont(ofSize: NSFont.systemFontSize)
-        field.placeholderString = "Street address"
-        field.usesSingleLineMode = true
-        field.cell?.isScrollable = true
-        field.alignment = .left
-        field.setAccessibilityLabel("Address")
-        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        field.delegate = context.coordinator
-        field.target = context.coordinator
-        field.action = #selector(Coordinator.submit(_:))
-        field.cell?.sendsActionOnEndEditing = false
-        return field
-    }
-
-    func updateNSView(_ field: NSTextField, context: Context)
-    {
-        context.coordinator.onChange = onChange
-        context.coordinator.onSubmit = onSubmit
-        field.isEnabled = isEnabled
-        if field.stringValue != text { field.stringValue = text }
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSTextField, context: Context) -> CGSize?
-    {
-        CGSize(width: proposal.width ?? 180, height: nsView.intrinsicContentSize.height)
-    }
-
-    final class Coordinator: NSObject, NSTextFieldDelegate
-    {
-        var onChange: (String) -> Void
-        var onSubmit: () -> Void
-
-        init(onChange: @escaping (String) -> Void, onSubmit: @escaping () -> Void)
+        VStack(alignment: .leading, spacing: 6)
         {
-            self.onChange = onChange
-            self.onSubmit = onSubmit
+            HStack
+            {
+                TextField("Search places or latitude, longitude", text: Binding(get: { project.searchAddress }, set: project.setAddress))
+                    .textFieldStyle(.roundedBorder)
+                    .focused($focused)
+                    .focusedSceneValue(\.earthSearch, project.isBusy || !library.canStartWork ? nil : EarthMenuAction(perform: focusField))
+                    .onSubmit { submit() }
+                    .onKeyPress(.downArrow) { project.moveSearchHighlight(1) ? .handled : .ignored }
+                    .onKeyPress(.upArrow) { project.moveSearchHighlight(-1) ? .handled : .ignored }
+                    .onKeyPress(.escape)
+                    {
+                        guard project.searchIsOpen else { return .ignored }
+                        project.dismissSearch()
+                        return .handled
+                    }
+                Button("Search", action: submit).disabled(project.searchAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            if let message = project.searchMessage { Text(message).font(.callout) }
+            ForEach(project.searchChoices.indices, id: \.self)
+            { index in
+                let choice = project.searchChoices[index]
+                Button
+                {
+                    project.chooseSearchResult(choice)
+                    focused = false
+                } label: {
+                    Label(choice.title, systemImage: project.searchHighlight == index ? "arrow.turn.down.left" : "mappin")
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityAddTraits(project.searchHighlight == index ? .isSelected : [])
+            }
         }
+        .onDisappear(perform: project.dismissSearch)
+    }
 
-        func controlTextDidChange(_ notification: Notification)
-        {
-            if let field = notification.object as? NSTextField { onChange(field.stringValue) }
-        }
-
-        @objc func submit(_ sender: NSTextField) { onSubmit() }
+    private func submit()
+    {
+        if let index = project.searchHighlight, project.searchChoices.indices.contains(index)
+        { project.chooseSearchResult(project.searchChoices[index]) }
+        else { library.updateMap(project.id) }
     }
 }

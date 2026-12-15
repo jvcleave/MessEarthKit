@@ -1,4 +1,5 @@
 import Foundation
+import MessEarthKit
 import Observation
 
 /// One app-owned viewer window. A replacement waits for cancelled native work;
@@ -13,6 +14,45 @@ final class EarthExportViewerViewModel
     private(set) var status = "Choose VIEW beside an exported file."
     private(set) var errorMessage: String?
     private(set) var fileName = "Exported Model"
+    struct Facts
+    {
+        let format: String
+        let size: String
+        let vertices: String
+        let triangles: String
+        let location: String
+        let variant: String
+        let origin: String
+        let channels: String
+        let dimensions: String
+        let sourceTriangles: String
+        let reduction: String
+        let error: String
+
+        init(model: EarthExportViewerModel, size: String)
+        {
+            let item = model.delivery
+            format = model.format.rawValue
+            self.size = size
+            vertices = model.vertexCount.formatted()
+            triangles = model.triangleCount.formatted()
+            location = item.record.locationName
+            variant = item.record.detail.title + " · " + item.record.variantID.uuidString.prefix(8)
+            origin = model.origin.map(EarthLocationDraft.coordinates) ?? "Unavailable"
+            channels = item.contentsSummary
+            dimensions = model.scene.bounds.dimensionLabel
+            let source = item.glbOptimization?.sourceTriangleCount ?? item.usdzMetadata?.sourceTriangleCount
+            let result = item.glbOptimization?.triangleCount ?? item.usdzMetadata?.triangleCount
+            let measured = item.glbOptimization?.maximumErrorMeters ?? item.usdzMetadata?.maximumErrorMeters
+            sourceTriangles = source?.formatted() ?? "Unavailable"
+            if let source, let result, source > 0
+            { reduction = (1 - Double(result) / Double(source)).formatted(.percent.precision(.fractionLength(0...2))) }
+            else { reduction = "Unavailable" }
+            error = measured.map { $0.formatted() + " m" } ?? "Unavailable"
+        }
+    }
+
+    private(set) var facts: Facts?
     private(set) var summary = ""
     private(set) var attribution = ""
     private(set) var revision: UInt64 = 0
@@ -65,6 +105,7 @@ final class EarthExportViewerViewModel
                 fileName = result.model.fileName
                 let model = result.model
                 let size = ByteCountFormatter.string(fromByteCount: Int64(model.byteCount), countStyle: .file)
+                facts = Facts(model: model, size: size)
                 summary = "\(model.format.rawValue) - \(size) - \(model.vertexCount.formatted()) vertices - \(model.triangleCount.formatted()) triangles"
                 attribution = result.model.scene.attributions.joined(separator: "; ")
                 revision &+= 1
@@ -124,6 +165,7 @@ final class EarthExportViewerViewModel
     {
         renderer?.clearScene()
         renderer = nil
+        facts = nil
         summary = ""
         attribution = ""
     }

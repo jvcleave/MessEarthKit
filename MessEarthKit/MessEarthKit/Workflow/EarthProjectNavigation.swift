@@ -23,7 +23,16 @@ final class EarthProjectNavigation
         didSet { if path != oldValue { revision &+= 1 } }
     }
 
-    private var revision: UInt64 = 0
+    private(set) var revision: UInt64 = 0
+
+    var supportsLibraryTools: Bool
+    {
+        switch path.last
+        {
+            case nil, .project: true
+            case .settings, .exportQueue, .preview: false
+        }
+    }
 
     func ticket(route: EarthAppRoute) -> EarthNavigationTicket? { path.last == route ? .init(revision: revision, route: route) : nil }
 

@@ -229,6 +229,27 @@ actor EarthProjectStore
         }
     }
 
+    func saveLocation(id: UUID, draft: EarthLocationDraft) async throws -> EarthProjectRecord
+    {
+        try draft.validate()
+        return try await mutate(id: id)
+        { record in
+            if let original = draft.original
+            {
+                guard let index = record.locations.firstIndex(where: { $0.id == original.id }),
+                      record.locations[index] == original, !original.isFrozen
+                else { throw EarthProjectStoreError.changedLocation }
+                record.locations[index] = draft.location
+            }
+            else
+            {
+                guard !record.locations.contains(where: { $0.id == draft.location.id }) else { throw EarthProjectStoreError.changedLocation }
+                record.locations.append(draft.location)
+            }
+            record.editingLocationID = draft.location.id
+        }
+    }
+
     func addLocation(id: UUID, center: EarthGeographicOrigin, title: String? = nil) async throws -> EarthProjectRecord
     {
         let name: EarthLocationName
@@ -305,13 +326,25 @@ actor EarthProjectStore
             }
             else
             {
-                guard location.area == selection.area, location.nextVariantDetail == selection.detail else { throw EarthProjectStoreError.changedLocation }
+                guard location.area == selection.area, location.nextVariantDetail == selection.expectedDetail else { throw EarthProjectStoreError.changedLocation }
                 let date = Date()
                 if location.frozenAt == nil { record.locations[index].frozenAt = date }
-                record.locations[index].variants.append(.init(capture: capture, locationID: location.id, detail: selection.detail, createdAt: date))
+                record.locations[index].variants.append(.init(capture: capture, locationID: location.id, detail: selection.detail, createdAt: date, customName: selection.customName))
                 record.locations[index].variantDetail = nil
                 record.selectedCaptureID = capture.id
             }
+        }
+    }
+
+    func renameVariant(id: UUID, variantID: UUID, name: String) async throws -> EarthProjectRecord
+    {
+        let value = try EarthProjectCaptureVariant.normalizedName(name)
+        return try await mutate(id: id)
+        { record in
+            guard let parent = record.locations.firstIndex(where: { $0.variants.contains { $0.id == variantID } }),
+                  let child = record.locations[parent].variants.firstIndex(where: { $0.id == variantID })
+            else { throw EarthProjectStoreError.captureNotFound }
+            record.locations[parent].variants[child].customName = value
         }
     }
 
@@ -346,7 +379,8 @@ actor EarthProjectStore
                 locationID: previous.locationID,
                 detail: detail,
                 createdAt: previous.createdAt,
-                previousCaptures: previous.previousCaptures + [previous.capture]
+                previousCaptures: previous.previousCaptures + [previous.capture],
+                customName: previous.customName
             )
         }
     }
@@ -402,7 +436,8 @@ actor EarthProjectStore
                     locationID: previous.locationID,
                     detail: previous.detail,
                     createdAt: previous.createdAt,
-                    previousCaptures: previous.previousCaptures + [previous.capture]
+                    previousCaptures: previous.previousCaptures + [previous.capture],
+                    customName: previous.customName
                 )
             }
             record.locations[locationIndex].area = adjustment.area

@@ -239,3 +239,16 @@ func sharedAreaChangesRefreshAutomaticNamesAndRetainCustomNames(customName: Bool
     #expect(reopened.record.editingLocation?.title == (customName ? "My area" : "Other City (43.12, -86.12), 75,000 m²"))
     #expect(await cities.centres.count == (customName ? 1 : 2))
 }
+
+@Test func locationNamingUsesOnlySearchInsideFootprintAndRanksByExtent() throws
+{
+    let center = try EarthGeographicOrigin(latitude: 41.88, longitude: -87.62)
+    var area = EarthLocationArea(center: center)
+    let search = EarthMapSearchResult(address: "Park", title: "Millennium Park · Chicago", origin: center)
+    let names = EarthPlaceNames(city: "Chicago", district: "Loop", region: "Cook County")
+    #expect(names.choices(area: area, search: search).first == .custom("Millennium Park"))
+    area.widthMeters = "2000"
+    #expect(names.choices(area: area, search: search).first == .custom("Loop"))
+    area.center = try EarthGeographicOrigin(latitude: 41.80, longitude: -87.62)
+    #expect(!names.choices(area: area, search: search).contains(.custom("Millennium Park")))
+}

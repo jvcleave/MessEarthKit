@@ -34,6 +34,32 @@ struct EarthRegionPreviewLoader
             limitBytes: limitBytes,
             existingBytes: device.currentAllocatedSize
         )
+        var report = EarthPreviewMemoryReport(budget: budget, total: selectedCount)
+        do
+        {
+            return try await build(collection: collection, modelID: modelID, displayMode: displayMode,
+                                   report: &report, progress: progress, validateSource: validateSource)
+        }
+        catch let cause as EarthRegionPreviewError
+        {
+            switch cause
+            {
+                case .allocation, .workingSet, .deviceWorkingSet:
+                    report.cause = cause
+                    if case let .deviceWorkingSet(bytes, _) = cause { report.measuredDevice = bytes }
+                    else { report.measuredDevice = device.currentAllocatedSize }
+                    throw report
+                default: throw cause
+            }
+        }
+    }
+
+    private func build(collection: EarthPreparedCollection, modelID: Int?, displayMode: EarthPreviewDisplayMode,
+                       report: inout EarthPreviewMemoryReport, progress: @Sendable (EarthRegionPreviewProgress) -> Void,
+                       validateSource: @Sendable () async throws -> Void) async throws -> EarthPreparedPreview
+    {
+        let budget = report.budget
+        let selectedCount = report.total
         let builder = try EarthPreviewSceneBuilder(device: device, displayMode: displayMode)
         var planned = EarthPreviewMemoryCost(textureBytes: builder.constantTextureBytes)
         var largestPartBytes = 0
@@ -54,6 +80,9 @@ struct EarthRegionPreviewLoader
                 let cost = try await inspect(model: model, collection: collection, builder: builder)
                 try planned.include(cost)
                 largestPartBytes = max(largestPartBytes, try cost.totalBytes)
+                report.estimate = planned
+                report.checked = checkedCount + 1
+                report.headroom = largestPartBytes
                 try budget.admit(sceneBytes: planned.totalBytes, largestPartBytes: largestPartBytes)
                 checkedCount += 1
                 progress(.init(phase: .checking, completed: checkedCount, total: selectedCount))
@@ -86,6 +115,8 @@ struct EarthRegionPreviewLoader
                 allocatedBytes = try EarthPreviewMemoryCost.sum(allocatedBytes, part.allocatedBytes)
                 // Re-admit measured costs, including estimates for remaining
                 // parts. An underestimated allocation is not a budget failure.
+                report.measuredUpload = allocatedBytes
+                report.headroom = max(memoryPlan.largestPartBytes, part.allocatedBytes)
                 try memoryPlan.includeUpload(estimatedBytes: uploaded.estimatedBytes, allocatedBytes: part.allocatedBytes, budget: budget)
                 try budget.checkDeviceAllocation(device.currentAllocatedSize)
                 meshes.append(contentsOf: part.meshes)

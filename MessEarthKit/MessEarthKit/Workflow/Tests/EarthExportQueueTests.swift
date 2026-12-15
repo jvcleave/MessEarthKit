@@ -334,3 +334,125 @@ private actor ExportQueueGate
     { try await files.collectExports([snapshot], to: destination, progress: { _, _ in }) }
     #expect(try Data(contentsOf: sentinel) == Data([5]))
 }
+
+@Test @MainActor func projectUSDZVertexColorsFollowPlatformWithoutChangingGLBPreferences() async throws
+{
+    let root = try projectStoreTestRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let files = try EarthAppFiles(storageRootURL: root)
+    try await files.initialize()
+    let store = EarthProjectStore(files: files)
+    let (source, service) = try await queueTestRequest(files: files, store: store)
+    let controls = EarthProjectExportViewModel(service: service)
+    let id = source.variantID
+    for format in [EarthExportFormat.usdz, .optimizedUSDZ]
+    {
+        controls.setFormat(format, variantID: id)
+        controls.setOption(.vertexColors, included: true, variantID: id)
+        controls.setOption(.textures, included: false, variantID: id)
+        let queued = try await service.queuedRequest(variantID: id, options: .full, format: format, optimization: .init())
+        if #available(macOS 26, *)
+        {
+            #expect(controls.options(for: id).includeVertexColors && queued.options.includeVertexColors)
+        }
+        else
+        {
+            #expect(!controls.options(for: id).includeVertexColors && !queued.options.includeVertexColors)
+            let saved = EarthQueuedExportRequest(
+                projectID: queued.projectID, projectTitle: queued.projectTitle, locationID: queued.locationID,
+                locationName: queued.locationName, locationTitle: queued.locationTitle, variantID: id,
+                detail: queued.detail, source: queued.source, preparationProfile: queued.preparationProfile,
+                options: .full, format: format, optimization: queued.optimization
+            )
+            try saved.validate()
+            do
+            {
+                _ = try await service.export(variantID: id, options: saved.options, format: format, queuedRequest: saved, progress: { _ in })
+                Issue.record("A saved request requiring vertex colors must not be rewritten.")
+            }
+            catch EarthProjectExportError.unsupportedQueuedVertexColors {}
+        }
+        controls.setFormat(.glb, variantID: id)
+        #expect(controls.options(for: id).includeVertexColors && !controls.options(for: id).includeTextures)
+        controls.setFormat(.optimizedGLB, variantID: id)
+        #expect(controls.options(for: id).includeVertexColors)
+    }
+}
+
+@Test func submittedFilenameRoundTripsAndControlsPublication() async throws
+{
+    let root = try projectStoreTestRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let files = try EarthAppFiles(storageRootURL: root)
+    try await files.initialize()
+    let store = EarthProjectStore(files: files)
+    let (legacy, service) = try await queueTestRequest(files: files, store: store)
+    #expect(EarthExportFilename().example == "Millennium_Park_High_optimized_geom_vcol_uv_mat_tex.glb")
+    var request = legacy
+    request.submittedName = "Waterfront.glb"
+    #expect(!legacy.hasSameExport(as: request))
+    let entries = [EarthExportQueueEntry(request: legacy), EarthExportQueueEntry(request: request)]
+    let queue = EarthExportQueueStore(files: files)
+    try await queue.save(entries)
+    let restored = try await queue.load()
+    #expect(restored == entries)
+    let settings = EarthAppSettingsStore(files: files)
+    var preferences = EarthAppSettings.initial
+    preferences.exportFilename = EarthExportFilename(fields: [.project, .date], separator: .hyphen)
+    try await settings.save(preferences)
+    #expect(try await settings.load() == preferences)
+    _ = try await store.updateEditor(id: request.projectID, title: "New project title")
+    let result = try await service.export(variantID: request.variantID, options: .minimal, queuedRequest: restored[1].request) { _ in }
+    #expect(result.output.fileName == "Waterfront.glb")
+    for invalid in ["../escape.glb", ".glb", "file.usdz", "file.glb.glb", String(repeating: "a", count: 242) + ".glb"]
+    {
+        request.submittedName = invalid
+        #expect(throws: EarthAppFilesError.invalidExportName) { try request.validate() }
+    }
+}
+
+private struct DismissedShare: Error { let temporaryArchive: URL }
+
+@Test func shareExportsKeepsCompanionsAndCleansUpDismissedArchive() async throws
+{
+    let root = try projectStoreTestRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let files = try EarthAppFiles(storageRootURL: root)
+    try await files.initialize()
+    let store = EarthProjectStore(files: files)
+    let (request, service) = try await queueTestRequest(files: files, store: store)
+    let first = try await service.export(variantID: request.variantID, options: .minimal, submittedName: "Lake.glb") { _ in }
+    let second = try await service.export(variantID: request.variantID, options: .minimal, submittedName: "lake.glb") { _ in }
+    let items = [first, second].map { EarthShareItem(projectID: request.projectID, record: $0.output) }
+    try await files.shareExports(items, zipped: false, progress: { _, _ in })
+    { urls in
+        #expect(urls.map(\.lastPathComponent) == ["Lake.glb", "lake.glb"])
+        await #expect(throws: EarthAppFilesError.exportInUse)
+        { try await files.trashProject(id: request.projectID) }
+    }
+    do
+    {
+        try await files.shareExports(items, zipped: true, progress: { _, _ in })
+        { urls in
+            let archive = try #require(urls.first)
+            let unzip = Process()
+            unzip.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+            unzip.arguments = ["-q", archive.path, "-d", root.path]
+            try unzip.run()
+            unzip.waitUntilExit()
+            #expect(unzip.terminationStatus == 0)
+            for (record, name) in [(first.output, "Lake.glb"), (second.output, "lake_2.glb")]
+            {
+                let original = try await files.exportFileURL(projectID: request.projectID, record: record)
+                let extracted = root.appendingPathComponent(name)
+                #expect(try Data(contentsOf: original) == Data(contentsOf: extracted))
+                #expect(try Data(contentsOf: EarthGLBInfo.companionURL(original)) == Data(contentsOf: EarthGLBInfo.companionURL(extracted)))
+            }
+            throw DismissedShare(temporaryArchive: archive)
+        }
+        Issue.record("Dismissal was lost")
+    }
+    catch let dismissal as DismissedShare
+    { #expect(!FileManager.default.fileExists(atPath: dismissal.temporaryArchive.deletingLastPathComponent().path)) }
+    _ = try await service.rename(first.output, to: "Renamed")
+}

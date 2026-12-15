@@ -228,7 +228,18 @@ private func regionPreviewRejectsWholeSceneOrCancelsWithoutChangingSavedArtifact
     }
     if interruption == .aggregateBudget
     {
-        await #expect(throws: EarthRegionPreviewError.workingSet) { try await worker.value }
+        do
+        {
+            _ = try await worker.value
+            Issue.record("The aggregate scene exceeded the preview budget")
+        }
+        catch let report as EarthPreviewMemoryReport
+        {
+            #expect(report.cause == .workingSet)
+            #expect(report.checked == 2 && report.total == 3)
+            #expect(report.budget.limitBytes == budget.limitBytes)
+            #expect(report.estimate != nil && report.measuredUpload == nil)
+        }
         #expect(events.uploadCount == 0)
         try budget.admit(sceneBytes: builder.constantTextureBytes + partBytes, largestPartBytes: partBytes)
         let part = try await EarthRegionPreviewLoader(device: device).load(

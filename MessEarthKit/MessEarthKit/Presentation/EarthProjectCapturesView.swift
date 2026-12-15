@@ -1,28 +1,12 @@
 import MessEarthKit
 import SwiftUI
 
-/// Locations own their shared capture area; variants own detail, downloads and exports.
-struct EarthProjectCapturesView: View
-{
-    let project: EarthProjectViewModel
-    let library: EarthProjectLibraryViewModel
-
-    var body: some View
-    {
-        ForEach(project.locations)
-        { location in
-            EarthProjectLocationView(location: location, project: project, library: library)
-        }
-        if !library.exportQueue.entries.isEmpty
-        {
-            Button(library.exportQueue.buttonTitle, action: library.showExportQueue)
-        }
-    }
-}
-
 struct EarthProjectCaptureCard: View
 {
     let variant: EarthProjectCaptureVariant
+    let title: String
+    @State private var renaming = false
+    @State private var name = ""
     let project: EarthProjectViewModel
     let library: EarthProjectLibraryViewModel
 
@@ -32,11 +16,27 @@ struct EarthProjectCaptureCard: View
         {
             HStack
             {
-                Text(variant.title).font(.headline)
+                Text(title).font(.headline)
                 Spacer()
+                Button("Rename…") { name = variant.customName ?? ""; renaming = true }
+                    .disabled(!library.canStartWork || project.isBusy || project.downloadJob(variant.id)?.phase.isActive == true)
                 Button(role: .destructive) { library.requestCaptureDeletion(project.id, captureID: variant.id) } label: { Image(systemName: "trash") }
-                    .buttonStyle(.borderless).help("Delete Variant").accessibilityLabel("Delete variant \(variant.title)")
+                    .buttonStyle(.borderless).help("Delete Variant").accessibilityLabel("Delete variant \(title)")
                     .disabled(!library.canDeleteCapture(project.id, captureID: variant.id))
+            }
+            if renaming
+            {
+                TextField("Variant name", text: $name)
+                HStack
+                {
+                    Button("Auto") { name = "" }
+                    Button("Save")
+                    {
+                        project.renameVariant(variant.id, name: name)
+                        renaming = false
+                    }.disabled(name.utf8.count > 256 || project.isBusy || !library.canStartWork)
+                    Button("Cancel") { renaming = false }
+                }
             }
             Picker("Detail", selection: Binding(get: { variant.detail }, set: { project.setVariantDetail($0, captureID: variant.id) }))
             { ForEach(EarthProjectDetail.allCases) { Text($0.title).tag($0) } }
@@ -72,16 +72,25 @@ struct EarthProjectCaptureCard: View
             }
             if project.captureStatuses[variant.id]?.archive?.state == .downloaded
             {
-                EarthProjectExportControls(
-                    export: project.export,
-                    variantID: variant.id,
-                    isDownloaded: true,
-                    canStartWork: library.canStartWork && !project.isBusy && project.downloadJob(variant.id)?.phase.isActive != true,
-                    startExport: { project.exportVariant(variant.id) },
-                    canQueue: library.exportQueue.canEdit,
-                    isQueued: library.isExportQueued(project.id, variantID: variant.id),
-                    addToQueue: { library.addExportToQueue(project.id, variantID: variant.id) }
-                )
+                let stem = project.exportStem(for: variant)
+                let submittedName = stem + "." + project.export.format(for: variant.id).fileExtension
+                DisclosureGroup("Export & Saved Files", isExpanded: Binding(
+                    get: { !project.workspace.collapsedSections.contains("export") },
+                    set: { project.workspace.setSection("export", expanded: $0) }
+                ))
+                {
+                    EarthProjectExportControls(
+                        stem: stem,
+                        export: project.export,
+                        variantID: variant.id,
+                        isDownloaded: true,
+                        canStartWork: library.canStartWork && !project.isBusy && project.downloadJob(variant.id)?.phase.isActive != true,
+                        startExport: { project.exportVariant(variant.id, submittedName: submittedName) },
+                        canQueue: library.exportQueue.canEdit,
+                        isQueued: library.isExportQueued(project.id, variantID: variant.id, submittedName: submittedName),
+                        addToQueue: { library.addExportToQueue(project.id, variantID: variant.id, submittedName: submittedName) }
+                    )
+                }
             }
         }
         .buttonStyle(.bordered)
@@ -89,7 +98,7 @@ struct EarthProjectCaptureCard: View
     }
 }
 
-/// Both expanded cards and collapsed locations expose the same progress actions.
+/// The inspector and Activity popover share progress and cancellation actions.
 struct EarthProjectCaptureProgressView: View
 {
     let captureID: UUID

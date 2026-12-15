@@ -12,6 +12,19 @@ enum EarthExportFormat: String, Codable, CaseIterable, Identifiable, Sendable
     var id: Self { self }
     var isGLB: Bool { self == .glb || self == .optimizedGLB }
     var isOptimized: Bool { self == .optimizedGLB || self == .optimizedUSDZ }
+    var supportsVertexColors: Bool
+    {
+        if #available(macOS 26, *) { return true }
+        return isGLB
+    }
+
+    func deliveryOptions(_ requested: EarthExportOptions) -> EarthExportOptions
+    {
+        var options = requested
+        if !supportsVertexColors { options.includeVertexColors = false }
+        return options
+    }
+
     var fileExtension: String { isGLB ? "glb" : "usdz" }
 }
 

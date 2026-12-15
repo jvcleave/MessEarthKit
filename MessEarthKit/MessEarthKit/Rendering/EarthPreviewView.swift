@@ -57,6 +57,41 @@ final class EarthMetalView: NSView
         bounds.contains(convert(point, from: superview)) ? self : nil
     }
 
+    override var acceptsFirstResponder: Bool { true }
+
+    override func mouseDown(with event: NSEvent)
+    {
+        window?.makeFirstResponder(self)
+    }
+
+    override func keyDown(with event: NSEvent)
+    {
+        let direction: SIMD2<Float>
+        switch event.keyCode
+        {
+            case 123: direction = [-20, 0]
+            case 124: direction = [20, 0]
+            case 125: direction = [0, 20]
+            case 126: direction = [0, -20]
+            default:
+                switch event.charactersIgnoringModifiers
+                {
+                    case "+", "=": renderer.zoom(delta: 5)
+                    case "-": renderer.zoom(delta: -5)
+                    case "0": renderer.resetCamera()
+                    default: super.keyDown(with: event); return
+                }
+                refresh()
+                return
+        }
+        if allowsPanning && event.modifierFlags.contains(.shift)
+        {
+            renderer.pan(horizontal: direction.x, vertical: direction.y, viewportHeight: Float(bounds.height), aspect: Float(bounds.width / max(1, bounds.height)))
+        }
+        else { renderer.orbit(horizontal: direction.x, vertical: direction.y) }
+        refresh()
+    }
+
     override func mouseDragged(with event: NSEvent)
     {
         if allowsPanning && event.modifierFlags.contains(.shift) { pan(event) }

@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Expansion belongs to the project owner; hiding controls never owns job lifetime.
 struct EarthProjectLocationView: View
 {
     let location: EarthLocationRecord
@@ -8,108 +7,75 @@ struct EarthProjectLocationView: View
     let library: EarthProjectLibraryViewModel
     @State private var renameDraft: EarthLocationRenameViewModel?
 
-    private var isExpanded: Bool { project.expandedLocationIDs.contains(location.id) }
-    private var area: EarthLocationArea
-    { location.id == project.editingLocationID ? project.displayedLocationArea ?? location.area : location.area }
-
-    private var hasError: Bool
-    {
-        location.variants.contains
-        { variant in
-            project.captureError(variant.id) != nil ||
-                (project.export.variantID == variant.id && project.export.errorMessage != nil) ||
-                project.export.exports(for: variant.id).contains(where: { $0.contentsError != nil })
-        } || (!location.variants.isEmpty && (project.export.historyError != nil || project.export.managementError != nil))
-    }
-
     var body: some View
     {
-        Section
+        @Bindable var workspace = project.workspace
+        Section("Area")
         {
-            HStack(alignment: .top)
+            LabeledContent("Width", value: "\(location.area.widthMeters) m")
+            LabeledContent("Depth", value: "\(location.area.heightMeters) m")
+            if location.isFrozen
             {
-                Button { project.setLocationExpanded(!isExpanded, locationID: location.id) } label: {
-                    HStack(alignment: .top, spacing: 8)
-                    {
-                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                            .frame(width: 10).padding(.top, 3).accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 4)
-                        {
-                            Text(location.displayTitle).font(.headline)
-                            Text("\(area.widthMeters) × \(area.heightMeters) m · \(location.variants.count) \(location.variants.count == 1 ? "variant" : "variants")")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
-                Button("Rename…") { project.prepareLocationRename(location.id) { renameDraft = $0 } }
-                    .buttonStyle(.borderless).controlSize(.small)
-                    .accessibilityLabel("Rename location \(location.displayTitle)")
-                    .disabled(!library.canStartWork || !project.canRenameLocation(location.id))
-            }
-            if isExpanded
-            {
-                locationControls
-                if !location.variants.isEmpty
+                Label("Area frozen", systemImage: "lock")
+                if project.canAdjustArea(location.id)
                 {
-                    Text("Variants").font(.headline)
-                    ForEach(location.variants.reversed())
-                    { variant in EarthProjectCaptureCard(variant: variant, project: project, library: library) }
+                    Button("Adjust Area") { project.adjustLocationArea(location.id) }.disabled(!library.canStartWork)
                 }
+                else { Text("Duplicate this location to edit its area.").font(.caption) }
             }
-            else { collapsedActivity }
+            else
+            {
+                Button("Edit Area") { project.startArea(location, copying: false) }
+                    .disabled(!library.canStartWork || project.isBusy)
+            }
+            HStack
+            {
+                Button("Rename…") { project.prepareLocationRename(location.id) { renameDraft = $0 } }
+                    .disabled(!library.canStartWork || !project.canRenameLocation(location.id))
+                Button("Duplicate") { project.startArea(location, copying: true) }.disabled(!library.canStartWork || project.isBusy)
+                Spacer()
+                Button(role: .destructive) { library.requestLocationDeletion(project.id, locationID: location.id) } label: { Image(systemName: "trash") }
+                    .help("Delete Location").accessibilityLabel("Delete location \(location.displayTitle)")
+                    .disabled(!library.canDeleteLocation(project.id, locationID: location.id))
+            }
+            .disabled(project.areaAdjustment != nil)
         }
         .sheet(item: $renameDraft) { EarthLocationRenameView(viewModel: $0) }
-    }
-
-    @ViewBuilder
-    private var locationControls: some View
-    {
-        HStack
+        Section("Variants")
         {
-            Text(project.areaAdjustment?.locationID == location.id ? "Editing area" : location.isFrozen ? "Frozen area" : "Draft area").font(.caption).foregroundStyle(.secondary)
-            Spacer()
-            Button("Show on Map") { project.showLocation(location.id) }.disabled(!library.canStartWork || project.isBusy)
-            Button("Duplicate") { project.copyLocation(location.id) }.disabled(!library.canStartWork || project.isBusy)
-            Button(role: .destructive) { library.requestLocationDeletion(project.id, locationID: location.id) } label: { Image(systemName: "trash") }
-                .buttonStyle(.borderless).help("Delete Location").accessibilityLabel("Delete location \(location.displayTitle)")
-                .disabled(!library.canDeleteLocation(project.id, locationID: location.id))
-        }
-        if location.id == project.editingLocationID, let editingLocation = project.editingLocation
-        { EarthLocationEditorView(location: editingLocation, project: project, library: library) }
-    }
-
-    @ViewBuilder
-    private var collapsedActivity: some View
-    {
-        ForEach(location.variants)
-        { variant in
-            if project.downloadJob(variant.id)?.phase.isActive == true ||
-                (project.operationCaptureID == variant.id && project.phase != .idle) ||
-                (project.selectedCaptureID == variant.id && project.preview.isLoading)
+            if let detail = workspace.variantDetail
             {
-                VStack(alignment: .leading, spacing: 6)
+                TextField("Variant name (optional)", text: $workspace.variantName)
+                    .disabled(project.isBusy)
+                Picker("Detail", selection: Binding(get: { detail }, set: { workspace.variantDetail = $0 }))
                 {
-                    Text(variant.title).font(.subheadline)
-                    EarthProjectCaptureProgressView(captureID: variant.id, project: project)
+                    ForEach(EarthProjectDetail.allCases)
+                    { level in Text("\(level.title) (\(Int(level.errorMeters)) m)").tag(level) }
+                }
+                if location.variants.contains(where: { $0.detail == detail })
+                { Text("This detail already exists. Creating another variant keeps both copies.").font(.caption) }
+                if !location.isFrozen { Text("Creating the first variant freezes this area. Download starts separately.").font(.caption) }
+                HStack
+                {
+                    Button("Create Variant") { project.addVariant(location.id, detail: detail, name: workspace.variantName) }
+                        .disabled(!project.canAddVariant || !library.canStartWork || workspace.variantName.utf8.count > 256)
+                    Button("Cancel", action: workspace.cancelVariant).disabled(project.isBusy)
                 }
             }
-        }
-        if project.export.isLoading, location.variants.contains(where: { $0.id == project.export.variantID })
-        {
-            ProgressView(project.export.status).controlSize(.small)
-            Button("Cancel Export", action: project.export.cancel)
-        }
-        if hasError
-        {
-            Button { project.setLocationExpanded(true, locationID: location.id) } label: {
-                Label("Expand to view errors", systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red).font(.caption)
-            }.buttonStyle(.borderless)
+            else
+            {
+                Button("Add Variant", action: project.beginVariant)
+                    .disabled(!library.canStartWork || !project.canAddVariant)
+            }
+            if location.variants.isEmpty { Text("No variants yet") }
+            ForEach(location.variants)
+            { variant in
+                Button(location.variantLabel(variant))
+                {
+                    project.selectWorkspaceRow(.variant(locationID: location.id, variantID: variant.id))
+                }
+                .disabled(!project.canChangeWorkspaceSelection)
+            }
         }
     }
 }
