@@ -325,6 +325,9 @@ Add the library product to the consuming target's `dependencies`:
 ```
 
 Use an exact version or Git revision when you need a fixed integration.
+The SDK uses [MessEarthAssetKit 1.0.0](https://github.com/jvcleave/MessEarthAssetKit/tree/1.0.0)
+for `.messearth` export. To read a delivered asset independently, use
+[the standalone library](https://github.com/jvcleave/MessEarthAssetKit#installation).
 SwiftPM resolves [MessGLBKit](https://github.com/jvcleave/MessGLBKit), which
 includes the GLTFKit2 and Draco frameworks in its checkout. See
 [`ThirdParty/`](ThirdParty/README.md) for source recovery and meshoptimizer.

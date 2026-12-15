@@ -157,7 +157,7 @@ areas from a ready prepared collection. The macOS example exports the
 [v3 city profile](#export-a-complete-city-from-one-capture). The other
 profiles are available through the SDK. The app has no offline package viewer.
 
-Each exported package includes a [thumbnail and metadata](../Packages/MessEarthAssetKit/README.md#package-preview).
+Each exported package includes a [thumbnail and metadata](https://github.com/jvcleave/MessEarthAssetKit/blob/1.0.0/docs/FORMAT.md#optional-preview).
 The exporter draws the verified overview pages in sequence into a 512 × 320
 image and writes both files before publishing the package. The preview uses
 nearest texel sampling at the overview resolution. Preflight byte counts
@@ -189,7 +189,7 @@ catalog in the plan. Inspect `regionCount`, `overviewByteCount` (pages only),
 `outputByteCount` and `manifestSHA256` before export. The single-package
 profile requires each model to fit one page. Its source bytes and packed
 detail estimate must each fit 128 MiB. The encoded detail, combined overview
-and manifest face additional [format limits](../Packages/MessEarthAssetKit/README.md).
+and manifest face additional [format limits](https://github.com/jvcleave/MessEarthAssetKit/blob/1.0.0/docs/FORMAT.md).
 Smaller preparation units may be necessary. Peak memory during import,
 optimization or texture decoding can exceed these file size limits.
 
@@ -200,9 +200,9 @@ the directory with an exclusive rename. Cancellation before publication
 discards staging. Existing destinations are never replaced. Failures propagate
 as SDK, codec export (`EarthAssetExportError`) or file errors.
 
-The standalone [MessEarthAssetKit package](../Packages/MessEarthAssetKit/README.md)
-documents the byte layout, bounded reading and reference fixture. The root
-SDK compiles the same sources as an internal dependency.
+The standalone [MessEarthAssetKit package](https://github.com/jvcleave/MessEarthAssetKit/blob/1.0.0/README.md)
+documents the byte layout, bounded reading and reference fixture. The SDK and
+its export tests depend on the same 1.0.0 library product.
 
 #### Export spatial areas
 
@@ -312,7 +312,7 @@ Each of its 4 by 4 finer cells must be present. Selection includes every
 stacked tile across model boundaries. The exporter rejects unsupported
 layouts or an empty selected tile before publication.
 
-The [version 2 package](../Packages/MessEarthAssetKit/README.md#version-2-neighborhood)
+The [version 2 package](https://github.com/jvcleave/MessEarthAssetKit/blob/1.0.0/docs/FORMAT.md#overview-and-detail)
 keeps a complete distant view. One region pairs the reduced base column
 with the compacted native detail. The native triangles keep their positions
 and textures. A short vertical skirt along exposed outward edges reduces
@@ -370,7 +370,7 @@ and disables permissive seam crossing. Small islands and open boundaries
 can keep many more triangles than the target. Native pages retain the
 spatial writer's exact vertex compaction, indices, UVs and decoded pixels.
 The exporter accepts up to 8,192 source draws. See the
-[version 3 reader contract](../Packages/MessEarthAssetKit/README.md#version-3-city)
+[version 3 reader contract](https://github.com/jvcleave/MessEarthAssetKit/blob/1.0.0/docs/FORMAT.md#city-packs)
 for byte limits, packing order and random access.
 
 ### Export a standalone GLB
