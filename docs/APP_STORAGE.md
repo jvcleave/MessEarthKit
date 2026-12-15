@@ -70,6 +70,18 @@ storage-location bookmark in a separate bootstrap file, described below; feature
 views/stores do not introduce independent preference files or `UserDefaults`.
 The request ledger is app-wide.
 
+Schema 1 settings accept an optional `workspaces` dictionary keyed by project
+UUID. Each entry contains the selected row and parent IDs, expanded location
+IDs, pane visibility and preferred widths, collapsed inspector sections,
+an optional map camera and an optional
+`lastLocationID`. The last location keeps the project card on the same saved
+area when the inspector switches to exported files. Map images stay in memory. Invalid camera values
+fail validation. The settings file shares the 1 MiB metadata limit. Successful
+project deletion removes that project's preferences. Browsing writes no project
+record. Temporary filters and unsaved areas stay in memory. Settings optionally store
+the export filename pattern and a validated Google Cloud console link.
+The key itself stays in Keychain. Public IP results are never written to settings.
+
 ## Moving storage
 
 **Settings → Storage → Move Storage…** moves the existing managed library to an
@@ -161,12 +173,28 @@ that bounded marker. Format and optimization settings are snapshotted with the
 variant request. Each regular/optimized export gets a fresh UUID output folder.
 There is no scan, history reassignment or rewrite of older files.
 
+## Sharing saved exports
+
+The file owner resolves each project and export UUID against current history,
+including renames. A completed queue entry with an explicit failed history
+write can use its recorded output. Read leases prevent deletion, rename and
+storage relocation during handoff. Direct sharing passes the standalone URLs.
+
+ZIP preparation uses a private temporary directory, bounded verified copies
+and the macOS `/usr/bin/zip` tool. Models and any GLB companions share one
+flat namespace with the same collision suffixes as Collect. The temporary
+directory is removed on preparation failure, cancellation, picker dismissal
+or service completion. Sharing never creates a permanent collection or
+history entry. Finish or cancel sharing before quitting.
+
 ## Global export queue and collection
 
 One library-retained `EarthExportQueue` owns the global export queue. Its
 schema-1 `exportQueue.json` contains explicit project/location/variant/source
 identities, captured display/export names, preparation profile, format, channel
 options, optimization settings, selection, phase and completed export references.
+New requests include the validated `submittedName` with its format extension.
+Older requests without that field continue using their saved naming inputs.
 It contains no security-scoped destination bookmarks, API keys or source URLs.
 Only a missing file initializes an empty queue; malformed or unsupported metadata
 blocks queue changes until it can be read. Queue writes are serialized atomic

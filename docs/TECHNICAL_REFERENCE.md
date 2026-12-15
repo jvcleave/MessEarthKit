@@ -214,6 +214,13 @@ Preflight conservatively admits original selection estimates against the
 destination profile before optimization; a reduction target does not authorize
 oversized input decoding.
 
+The export worker reopens the binary geometry through Model I/O and checks
+the requested attributes before publishing. On macOS 15.8, Model I/O can
+omit the vertex color attribute on readback even when the USD layer contains
+`primvars:displayColor`. A request that includes vertex colors then fails
+validation with a storage error. Use GLB when those colors are needed and
+USDZ validation fails. The SDK validates the channels requested by its caller.
+
 ### Convert a delivered static GLB
 
 Call `EarthStaticGLBUSDZConverter.write(_:name:destination:)` on an import
@@ -738,21 +745,23 @@ independent title/search state, locations with automatic/custom names and
 center/dimensions, permanent frozen timestamps, nested detail variants, editing
 location ID and an independent active capture ID.
 
-The location editor's **Auto** button restores persistent automatic naming for
-existing locations, including custom-named and frozen locations. It resolves the
-city at that location's saved centre and displays latitude/longitude to two
-decimal places plus the selected footprint's width × height, rounded to whole
-square meters: `Chicago (41.88, -87.63), 40,000 m²`. Invalid or incomplete dimension
-edits omit the area until valid. Centre or dimension changes update automatic
-names; manual edits restore custom naming. Capture requests and exported metadata
-retain full coordinate precision. Lookup failure leaves the name intact, and stale lookup results
-cannot overwrite a later name or centre change. The operation changes no capture
-requests, downloaded files, prepared models or existing exports.
+**Add Location**, **Duplicate** and **Edit Area** use an in-memory draft.
+Drawing and dragging update the draft. **Save Location** inserts one unfrozen
+location with no captures. **Save Changes** checks the original saved location
+before replacing its area. **Cancel** leaves the project record unchanged.
+An eligible frozen area uses **Adjust Area** and **Apply Area** instead.
+Project title and search text still autosave. Decimal latitude and longitude
+pairs resolve locally. Choosing a place stores the submitted query and exact
+result coordinates independently of any draft.
 
-Every location header also offers **Rename…** independently of expansion and map
-selection. Its dialog accepts a custom name or an **Auto** suggestion, and only
-the **Rename** action saves the draft. Saving validates the original name and
-centre before changing that location's name, and does not select it on the map.
+The Auto menu ranks a chosen place inside a small footprint, then district,
+city and regional names when available. Wider areas favor the district or
+city. Place alternatives use custom labels. Automatic city labels show the
+city, coordinates rounded to two decimal places and
+area rounded to whole square meters, for example
+`Chicago (41.88, -87.63), 40,000 m²`. The capture retains full precision.
+Choose **Rename…** on the selected location to change its name or restore
+automatic naming. A manual name cancels pending suggestions.
 
 Each variant owns its stable ID, current request/source/prepared reference and
 earlier source attempts. Registration freezes a location and pins a source
@@ -762,13 +771,33 @@ variant/location deletion includes every recorded attempt. Copies never reuse
 source/prepared references. Title/search/location edits serialize, and activation
 cannot overwrite a location draft.
 
-Location expansion is session-only presentation state retained by each project
-view model across navigation. The editing location starts expanded, other
-existing locations start collapsed, and new or duplicated locations expand
-without closing others. Refresh preserves choices for surviving location IDs;
-deletion removes their expansion state. Collapsing does not change map selection
-or job lifetime. Collapsed sections retain active progress/cancellation and an
-error indicator. Expansion choices do not enter project metadata.
+A variant can have an optional custom name of up to 256 UTF-8 bytes. Clearing
+it restores the detail-based label. The inspector and navigator show the
+actual detail and number repeated automatic labels within a location. Renaming
+does not change the source, download, preparation or previously submitted jobs.
+
+Projects opens in last-modified order using the date from the saved project
+record. The name sort and search filter are temporary. MapKit snapshots frame
+the last selected saved location independently of the workspace camera and
+unsaved edits. If that location is unavailable, the card uses the saved editing
+location or the first remaining location. At most two snapshots run at once.
+Map imagery is optional for opening, renaming and deleting projects.
+
+From Projects or an open project, use **⌘N** for New Project and **⌘,**
+for Settings. **⌘F** focuses the project search or the location filter.
+In a project, **⌥⌘F** focuses place search. The Project menu also opens
+Queue Manager and provides actions for the current selection. **Add Variant**
+opens the parent location’s inspector. The name and detail stay in memory
+when the inspector closes and reset when selection changes. Only **Create
+Variant** registers the variant. The View menu controls the inspector and
+frames the selected area or resets a loaded model’s camera.
+
+The workspace stores selection, expanded locations, map centre and distance,
+and inspector visibility in [library settings](APP_STORAGE.md#managed-locations).
+A selected variant uses its parent's footprint. With no saved preference, a
+capture under another location leaves the saved editing location selected.
+Collapsing or filtering keeps the inspector target and any running jobs.
+Activity provides progress and cancellation across projects and retains the ten most recent completions in memory.
 
 The library retains one download queue with two acquisition slots across all
 projects and FIFO admission for additional variants. Each queued job pins its
@@ -797,21 +826,32 @@ or source-folder inference.
 
 ### Export filenames and history
 
-The app exports whole variants. Both variant and manual model-selection export
-offer vertex colors, UV coordinates, materials and textures. New combined GLB,
+The app exports whole variants. On macOS versions before 26, the app hides
+the vertex color option for USDZ and Optimized USDZ and omits that channel
+from new exports, queue submissions, metadata and filename tags. It preserves
+the GLB color preference across format changes. A saved USDZ queue request
+that requires vertex colors remains unchanged and reports an incompatibility
+when run on these systems. Submit a new request to export without colors.
+
+On macOS 26 and later, all four formats offer vertex colors. UV coordinates,
+materials and textures remain selectable on all supported systems. New combined GLB,
 optimized GLB, USDZ and optimized USDZ files omit normals; internal preparation and previews
 retain normal generation. The public SDK retains its configurable normals option
 and full defaults. Separate prepared-model folders preserve their source bytes.
 
-Filenames combine the sanitized location name,
-detail and included channels, for example
-`Chicago_41.88_-87.63_40000m2_High_geom_vcol_uv_mat_tex.glb`.
-Automatic filenames use two decimal places for coordinates and ungrouped whole
-square meters followed by `m2`, calculated from the captured request's dimensions.
-Every name includes `geom` (positions/triangle indices), followed by enabled
-`norm`, `vcol`, `uv`, `mat` and `tex` tags in that order. Minimal ends in
-`_geom.glb`. USDZ uses `.usdz`; optimized GLB/USDZ delivery adds `_optimized` before
-the channel tags. The suffix uses the same captured plan options as the writer.
+**Settings → Export Filenames** controls new automatic names. The default
+combines the location label, detail, optional optimized marker and channel
+tags with underscores, for example
+`Millennium_Park_High_optimized_geom_vcol_uv_mat_tex.glb`.
+The location field uses the city for an automatic city label. Optional fields
+include project, custom variant, coordinates to five decimal places, requested
+area in whole square meters and local date. Separators are underscore, hyphen
+or space. Channel tags start with `geom`, then include enabled `norm`, `vcol`,
+`uv`, `mat` and `tex` in that order. The format supplies the extension.
+A manual stem stays with that variant for the session until **Auto**.
+Invalid names block submission. The complete filename is limited to 245 UTF-8
+bytes to leave room for the optional GLB companion suffix.
+
 Earlier exports and SDK-authored files may include `norm`; their actual recorded
 channels still drive history inspection and automatic rename suggestions.
 The GLB scene/root node and USDZ metadata retain the unmodified chosen name; capture identity
@@ -852,16 +892,17 @@ discarding history. The optional information companion is not required.
 
 ### Global variant export queue
 
-Each downloaded variant offers **ADD TO QUEUE** beside its immediate export
+Each downloaded variant offers **Add to Queue** beside its immediate export
 button. Adding captures the current format, included channels, optimization,
 source identity, preparation profile and names. The same variant can be queued
 with different delivery choices; an identical pending/running request displays
 **Already queued**. Subsequent control edits or renames do not modify that entry.
 
-**QUEUE MANAGER** on the project home screen and beneath a project's locations
+**Queue Manager** on the Projects screen and in the project toolbar
 opens the same app-wide queue. Rows identify project, location, variant, format,
-settings and status. Checkboxes select entries for **START** or **COLLECT…**:
-START processes checked pending entries; COLLECT copies checked complete entries.
+settings and status. **Show Source** checks the project, location, variant and
+source identity before navigation. **Start Checked** processes checked pending
+entries. **Collect Checked…** copies checked completed entries.
 Select All/Deselect All and Remove Checked are available. Removing an entry
 leaves exported files and project history intact. Up/down controls reorder the
 stopped queue. Failed/cancelled rows offer Retry with their original request.
@@ -870,7 +911,7 @@ other queued items run. Reveal follows later history renames by export identity
 and reports missing files explicitly.
 
 Exports run one at a time and continue across navigation. An individual error
-does not discard other results. **CANCEL** waits for the worker to stop and keeps
+does not discard other results. **Stop Queue** waits for the worker to stop and keeps
 completed files; other entries remain pending. Pending rows can be unchecked or
 removed before their turn, and the active row stays locked. Newly added or
 retried entries wait for a later START. New project work waits until the batch
@@ -927,16 +968,29 @@ export deletion and project deletion reject mutations of files still being read;
 unrelated metadata work remains available. After upload, GPU resources are
 independent of the source file. See [export read ownership](APP_STORAGE.md#export-viewer-read-lifetime).
 
+### Sharing saved models
+
+**Share…** presents the macOS sharing picker with the exact standalone files.
+**Share as ZIP…** stages verified copies and packages one temporary flat ZIP
+with matching GLB information companions. Both commands are available from
+export history and the model viewer. Project-wide history and Queue Manager
+support batches. Queue sharing includes only checked completed results.
+See [sharing lifetime](APP_STORAGE.md#sharing-saved-exports).
+
 ### Preview ownership
 
 The app imports/prepares on a worker and uses event-driven Metal drawing.
+A failed memory check exposes the budget, existing allocations, viewport
+reserve, upload headroom, partial or complete estimates and available measured
+allocations. A new load clears the report. Recovery choices require explicit
+action. They leave the export profile and saved files unchanged.
 SwiftUI observes prepared presentation values rather than vertex arrays or GPU
 resources. File authorization remains active through completion/cancellation.
 
 ## Local request counter
 
 Settings shows **Requests — last 30 days**, **Session requests** and
-**Clear counter**. Counts include actual attempts from this example on this Mac:
+**Clear Counter…**. Counts include actual attempts from this example on this Mac:
 download, resume, failures, cancellations and explicit retries. Root/session
 attempts are separate from child JSON metadata and GLB payload requests. Cached
 downloads and offline preparation, preview, save and reopening add no requests.
@@ -946,8 +1000,8 @@ rolling window is exactly **30 × 24 hours**; older entries expire automatically
 The display shows tracking start/clear time. Earlier requests, the CLI probe,
 Google Console and other apps/devices are excluded.
 
-**Clear counter** resets only local statistics, including during capture; late
-completions cannot restore cleared requests. Captures, keys, checkpoints and Google
+**Clear Counter…** asks for confirmation before resetting local statistics,
+including during capture. Late completions cannot restore cleared requests. Captures, keys, checkpoints and Google
 usage remain intact. **Usage details** separates metadata/GLB requests and
 completed, failed, cancelled and pending/interrupted outcomes.
 
@@ -962,6 +1016,13 @@ The optional Keychain generic-password item uses service
 `com.jvclabs.MessEarthKit.MapTiles` and account `default`, independently of the
 Google Cloud project ID. Save failures are explicit. Keys stay out of
 project/settings JSON and source artifacts.
+
+The optional public address check uses ephemeral HTTPS requests to
+[the IPv4 and IPv6 ipify endpoints](https://www.ipify.org/). Each response is
+limited to 64 bytes and checked for the requested address family. Addresses
+stay in the current view. The derived IPv6 /64 is a suggestion only. No key is
+included in the lookup. Saved credentials links must use HTTPS on
+`console.cloud.google.com` and point to the credentials page or key details.
 
 For setup, error messages, IP/subnet restrictions and recovery steps, see the
 [README troubleshooting section](../README.md#troubleshooting).

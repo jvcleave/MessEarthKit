@@ -61,6 +61,18 @@ struct EarthLocationRecord: Codable, Equatable, Identifiable, Sendable
         variants = []
     }
 
+    func variantLabel(_ variant: EarthProjectCaptureVariant) -> String
+    {
+        if let name = variant.customName
+        {
+            let duplicate = variants.contains { $0.id != variant.id && $0.customName == name && $0.detail == variant.detail }
+            let suffix = duplicate ? " · " + variant.id.uuidString.prefix(6) : ""
+            return name + " · " + variant.title + suffix
+        }
+        let earlier = variants.prefix { $0.id != variant.id }.count { $0.detail == variant.detail && $0.customName == nil }
+        return earlier == 0 ? variant.title : "\(variant.title) (\(earlier + 1))"
+    }
+
     mutating func apply(_ edit: EarthLocationEdit) throws
     {
         if isFrozen, edit.area != area { throw EarthProjectStoreError.frozenLocation }

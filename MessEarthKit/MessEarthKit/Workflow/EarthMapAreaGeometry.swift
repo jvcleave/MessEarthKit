@@ -104,6 +104,16 @@ struct EarthMapAreaGeometry
         self.ellipsoidHeight = ellipsoidHeight
     }
 
+    func thumbnailRect(size: CGSize) -> MKMapRect?
+    {
+        guard size.width > 0, size.height > 0 else { return nil }
+        let units = max(rect.width / size.width, rect.height / size.height) * 1.4
+        let width = units * size.width
+        let height = units * size.height
+        guard width <= Self.worldWidth, height <= Self.worldWidth else { return nil }
+        return MKMapRect(x: rect.midX - width / 2, y: rect.midY - height / 2, width: width, height: height)
+    }
+
     var corners: [CLLocationCoordinate2D]
     {
         [EarthMapAreaHandle.northWest, .northEast, .southEast, .southWest].map { coordinate(for: $0) }

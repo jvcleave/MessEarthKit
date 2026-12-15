@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import MessEarthKit
 import Observation
@@ -12,13 +13,40 @@ final class EarthProjectViewModel: Identifiable
     let downloads: EarthSourceDownloadViewModel
     let preview: EarthRegionPreviewViewModel
     let export: EarthProjectExportViewModel
+    private(set) var searchChoices: [EarthMapSearchResult] = []
+    private(set) var searchHighlight: Int?
+    private(set) var searchMessage: String?
+    @ObservationIgnored private var suggestionTask: Task<Void, Never>?
+    @ObservationIgnored private let placeLookup = EarthLocationLookup()
+    var searchIsOpen: Bool { suggestionTask != nil || !searchChoices.isEmpty || searchMessage != nil }
     private(set) var searchAddress: String
     private(set) var searchResult: EarthMapSearchResult?
     private(set) var locations: [EarthLocationRecord]
     private(set) var editingLocationID: UUID?
-    private(set) var expandedLocationIDs: Set<UUID>
+    let workspace: EarthProjectWorkspaceState
+    var expandedLocationIDs: Set<UUID> { workspace.expanded }
+    var browsedLocation: EarthLocationRecord?
+    {
+        guard let id = workspace.selection?.locationID else { return nil }
+        return locations.first { $0.id == id }
+    }
+
     private(set) var mapFocus: EarthProjectMapFocus?
     var mapCenter: EarthGeographicOrigin?
+    private(set) var locationDraft: EarthLocationDraft?
+    private(set) var resolvingName = false
+    private(set) var nameSuggestions: [EarthLocationName] = []
+    private var followsSuggestedName = false
+    private(set) var namingError: String?
+    @ObservationIgnored private var namingTask: Task<Void, Never>?
+    var hasAreaDraft: Bool { locationDraft != nil || areaAdjustment != nil }
+    var hasChangedArea: Bool
+    {
+        if let locationDraft { return locationDraft.initial != locationDraft.location }
+        if let areaAdjustment { return areaAdjustment.expectedArea != areaAdjustment.area }
+        return false
+    }
+
     private(set) var areaAdjustment: EarthLocationAreaAdjustment?
     var editingLocation: EarthLocationRecord?
     {
@@ -30,11 +58,18 @@ final class EarthProjectViewModel: Identifiable
     private(set) var mapEdit = EarthMapAreaEditing()
     var displayedLocationArea: EarthLocationArea?
     {
-        if mapEdit.locationID == editingLocationID, let preview = mapEdit.preview { return preview }
-        return editingLocation?.area
+        if mapEdit.locationID == selectedEditor?.id, let preview = mapEdit.preview { return preview }
+        return selectedEditor?.area
     }
 
     var captures: [EarthProjectCaptureVariant] { locations.flatMap(\.variants) }
+    private(set) var modifiedAt: Date
+    private(set) var savedQuery: String
+    var cardLocation: EarthLocationRecord?
+    {
+        locations.first { $0.id == workspace.lastLocationID } ?? locations.first { $0.id == editingLocationID } ?? locations.first
+    }
+    var variantCount: Int { locations.reduce(0) { $0 + $1.variants.count } }
     private(set) var title: String
     var displayTitle: String
     {
@@ -64,19 +99,23 @@ final class EarthProjectViewModel: Identifiable
     @ObservationIgnored private let store: EarthProjectStore
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var pendingSearch: String?
-    @ObservationIgnored private var pendingLocations: [UUID: EarthLocationEdit] = [:]
     @ObservationIgnored private var pendingTitle: String?
     @ObservationIgnored private var captureStatusRevisions: [UUID: UInt64] = [:]
-    private var hasPendingEdits: Bool { pendingSearch != nil || pendingTitle != nil || !pendingLocations.isEmpty }
+    private var hasPendingEdits: Bool { pendingSearch != nil || pendingTitle != nil }
 
     init(opened: EarthOpenedProject, store: EarthProjectStore, appFiles: EarthAppFiles, settings: EarthSettingsViewModel, downloadQueue: EarthDownloadQueue, preparationGate: EarthPreparationGate)
     {
         id = opened.record.id
+        modifiedAt = opened.record.modifiedAt
+        savedQuery = opened.record.searchAddress
         searchAddress = opened.record.searchAddress
         searchResult = opened.record.searchResult
         locations = opened.record.locations
         editingLocationID = opened.record.editingLocationID
-        expandedLocationIDs = Set(opened.record.editingLocationID.map { [$0] } ?? [])
+        workspace = EarthProjectWorkspaceState(record: opened.record, preferences: settings.settings?.workspaces?[opened.record.id])
+        { [weak settings, projectID = opened.record.id] preferences in
+            settings?.setWorkspace(preferences, projectID: projectID)
+        }
         title = opened.record.title
         selectedCaptureID = opened.record.selectedCaptureID
         savedStatus = opened.status
@@ -135,6 +174,52 @@ final class EarthProjectViewModel: Identifiable
         searchResult = nil
         pendingSearch = value
         savePendingEdits()
+        requestChoices(submitting: false)
+    }
+
+    func dismissSearch()
+    {
+        suggestionTask?.cancel()
+        suggestionTask = nil
+        searchChoices = []
+        searchHighlight = nil
+        searchMessage = nil
+    }
+
+    func moveSearchHighlight(_ delta: Int) -> Bool
+    {
+        guard !searchChoices.isEmpty else { return false }
+        let current = searchHighlight ?? (delta > 0 ? -1 : searchChoices.count)
+        searchHighlight = min(searchChoices.count - 1, max(0, current + delta))
+        return true
+    }
+
+    private func requestChoices(submitting: Bool)
+    {
+        dismissSearch()
+        let address = searchAddress
+        guard address.trimmingCharacters(in: .whitespacesAndNewlines).count >= (submitting ? 1 : 3) else { return }
+        suggestionTask = Task
+        { [weak self, placeLookup] in
+            do
+            {
+                if !submitting { try await Task.sleep(for: .milliseconds(350)) }
+                let results = try await placeLookup.choices(address: address)
+                try Task.checkCancellation()
+                guard let self, searchAddress == address else { return }
+                suggestionTask = nil
+                searchChoices = results
+                if results.isEmpty { searchMessage = "No matches. Try another place or enter coordinates." }
+                else if submitting, results.count == 1 { chooseSearchResult(results[0]) }
+                else if submitting { searchMessage = "Choose a result." }
+            }
+            catch
+            {
+                guard !Task.isCancelled, let self, searchAddress == address else { return }
+                suggestionTask = nil
+                searchMessage = error.localizedDescription
+            }
+        }
     }
 
     func setTitle(_ value: String)
@@ -147,24 +232,66 @@ final class EarthProjectViewModel: Identifiable
 
     private func editLocation(_ change: (inout EarthLocationEdit) -> Void)
     {
-        guard !isBusy, canEditCurrentLocation, let index = locations.firstIndex(where: { $0.id == editingLocationID }) else { return }
-        var edit = editingLocation?.edit ?? locations[index].edit
+        guard !isBusy, let target = selectedEditor else { return }
+        var edit = target.edit
         change(&edit)
-        if var adjustment = areaAdjustment, adjustment.locationID == editingLocationID
+        if var draft = locationDraft
+        {
+            let changedArea = draft.location.area != edit.area
+            let moved = draft.location.area.center != edit.area.center
+            let usedCoordinates = draft.location.name == .custom(EarthLocationDraft.coordinates(draft.location.area.center))
+            draft.location.area = edit.area
+            draft.location.name = moved && usedCoordinates ? .custom(EarthLocationDraft.coordinates(edit.area.center)) : edit.name
+            locationDraft = draft
+            if changedArea
+            {
+                nameSuggestions = []
+                if followsSuggestedName || resolvingName { restoreAutomaticLocationName() }
+                else if moved, case .automatic = edit.name { restoreAutomaticLocationName() }
+            }
+        }
+        else if var adjustment = areaAdjustment
         {
             adjustment.area = edit.area
             areaAdjustment = adjustment
-            refreshMapSelection()
-            return
         }
-        do { try locations[index].apply(edit) }
-        catch { mapInputError = error.localizedDescription; return }
-        pendingLocations[locations[index].id] = edit
         refreshMapSelection()
-        savePendingEdits()
     }
 
-    func setLocationTitle(_ value: String) { editLocation { $0.title = value } }
+    func chooseSuggestedName(_ name: EarthLocationName)
+    {
+        guard locationDraft != nil, !isBusy else { return }
+        stopNaming()
+        locationDraft?.location.name = name
+        refreshMapSelection()
+    }
+
+    func setLocationTitle(_ value: String)
+    {
+        guard locationDraft != nil, !isBusy else { return }
+        stopNaming()
+        editLocation { $0.title = value }
+    }
+
+    private func stopNaming()
+    {
+        followsSuggestedName = false
+        namingTask?.cancel()
+        namingTask = nil
+        resolvingName = false
+        namingError = nil
+    }
+
+    func useCoordinates()
+    {
+        if let center = locationDraft?.location.area.center { setLocationTitle(EarthLocationDraft.coordinates(center)) }
+    }
+
+    func useMapCenter()
+    {
+        if let mapCenter { editLocation { $0.area.center = mapCenter } }
+    }
+
 
     func canRenameLocation(_ locationID: UUID) -> Bool
     { !isBusy && areaAdjustment == nil && !locationHasActiveDownloads(locationID) }
@@ -184,7 +311,9 @@ final class EarthProjectViewModel: Identifiable
                 try Task.checkCancellation()
                 guard let location = record.locations.first(where: { $0.id == locationID })
                 else { throw EarthProjectStoreError.locationNotFound }
-                onReady(EarthLocationRenameViewModel(projectID: id, location: location, store: store, onSaved: { [weak self] in self?.adoptEditor($0) }))
+                onReady(EarthLocationRenameViewModel(projectID: id, location: location, store: store, lookup: {
+                    try await EarthCityLookup().suggestions(area: location.area, search: record.searchResult)
+                }, onSaved: { [weak self] in self?.adoptEditor($0) }))
             }
             catch
             {
@@ -196,22 +325,29 @@ final class EarthProjectViewModel: Identifiable
 
     func restoreAutomaticLocationName()
     {
-        guard !isBusy, canEditCurrentLocation, areaAdjustment == nil, let locationID = editingLocationID else { return }
-        let job = begin(.editingLocation)
-        jobTask = Task
-        { [weak self, store, id] in
-            guard let self else { return }
-            defer { finish(job) }
+        guard let draft = locationDraft else { return }
+        stopNaming()
+        resolvingName = true
+        followsSuggestedName = true
+        let search = searchResult
+        namingTask = Task
+        { [weak self] in
             do
             {
-                try await flushEdits()
-                let record = try await store.restoreAutomaticLocationName(id: id, locationID: locationID)
-                adoptEditor(record)
+                try await Task.sleep(for: .milliseconds(300))
+                let values = try await EarthCityLookup().suggestions(area: draft.location.area, search: search)
+                try Task.checkCancellation()
+                guard let self, locationDraft?.location.id == draft.location.id else { return }
+                nameSuggestions = values
+                if let first = values.first { locationDraft?.location.name = first }
+                resolvingName = false
+                refreshMapSelection()
             }
             catch
             {
-                jobError = error is CancellationError ? nil : error.localizedDescription
-                jobFailureStatus = "Automatic name unavailable"
+                guard !Task.isCancelled, let self else { return }
+                resolvingName = false
+                namingError = "Could not find a place name. Retry Auto, use coordinates or enter a name."
             }
         }
     }
@@ -221,7 +357,7 @@ final class EarthProjectViewModel: Identifiable
 
     func beginMapAreaEdit(kind: EarthMapAreaDrag, start: EarthGeographicOrigin)
     {
-        guard !isBusy, canEditCurrentLocation, let location = editingLocation else { return }
+        guard !isBusy, canEditCurrentLocation, let location = selectedEditor else { return }
         do { try mapEdit.begin(location: location, kind: kind, start: start); mapInputError = nil }
         catch { mapInputError = error.localizedDescription }
     }
@@ -234,9 +370,9 @@ final class EarthProjectViewModel: Identifiable
         guard mapEdit.isEditing else { return false }
         do
         {
-            let area = try mapEdit.finish(location: editingLocation)
+            let area = try mapEdit.finish(location: selectedEditor)
             editLocation { $0.area = area }
-            return editingLocation?.area == area
+            return selectedEditor?.area == area
         }
         catch { mapInputError = error.localizedDescription; return false }
     }
@@ -244,8 +380,14 @@ final class EarthProjectViewModel: Identifiable
     func cancelMapAreaEdit() { mapEdit.cancel() }
 
     var isBusy: Bool { phase != .idle || preview.isLoading || export.isBusy || mapEdit.isEditing }
-    var canMoveStorage: Bool { !isBusy && !isSaving && !hasPendingEdits && persistenceError == nil && !hasActiveDownloads && !export.isLoadingHistory }
-    var canAddVariant: Bool { confirmation != nil && areaAdjustment == nil && !isBusy && canEditCurrentLocation }
+    var canMoveStorage: Bool { !hasAreaDraft && !isBusy && !isSaving && !hasPendingEdits && persistenceError == nil && !hasActiveDownloads && !export.isLoadingHistory }
+    var canAddVariant: Bool { browsedLocation.map(canBeginVariant) ?? false }
+
+    func canBeginVariant(_ parent: EarthLocationRecord) -> Bool
+    {
+        guard !isBusy, !hasAreaDraft else { return false }
+        return !locationHasActiveDownloads(parent.id) && (try? EarthConfirmedSelection(location: parent)) != nil
+    }
     var canApplyAreaAdjustment: Bool { confirmation != nil && areaAdjustment != nil && !isBusy }
     var hasAPIKey: Bool { !settings.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var selectedCapture: EarthProjectCaptureVariant? { captures.first { $0.id == selectedCaptureID } }
@@ -258,7 +400,11 @@ final class EarthProjectViewModel: Identifiable
     }
 
     var hasActiveDownloads: Bool { captures.contains { downloadJob($0.id)?.phase.isActive == true } }
-    var canEditCurrentLocation: Bool { editingLocationID.map { !locationHasActiveDownloads($0) } ?? true }
+    var canEditCurrentLocation: Bool
+    {
+        if locationDraft != nil { return true }
+        return editingLocationID.map { !locationHasActiveDownloads($0) } ?? true
+    }
 
     func locationHasActiveDownloads(_ locationID: UUID) -> Bool
     { locations.first(where: { $0.id == locationID })?.variants.contains { downloadJob($0.id)?.phase.isActive == true } == true }
@@ -275,21 +421,154 @@ final class EarthProjectViewModel: Identifiable
     func pauseDownload(_ captureID: UUID)
     { downloadQueue.pause(.init(projectID: id, variantID: captureID)) }
 
+    var canChangeWorkspaceSelection: Bool
+    {
+        !mapEdit.isEditing && phase != .editingLocation && phase != .addingVariant
+    }
+
+    var selectedEditor: EarthLocationRecord?
+    {
+        if let locationDraft { return locationDraft.location }
+        guard areaAdjustment != nil, case let .location(id) = workspace.selection, id == editingLocationID else { return nil }
+        return editingLocation
+    }
+
+    func selectWorkspaceRow(_ row: EarthWorkspaceSelection)
+    {
+        guard canChangeWorkspaceSelection else { return }
+        guard row != workspace.selection else { return }
+        leaveArea { [weak self] in
+            guard let self else { return }
+            workspace.select(row, in: locations)
+            if row == .exportedFiles { workspace.revealInspector() }
+        }
+    }
+
     func setLocationExpanded(_ expanded: Bool, locationID: UUID)
     {
         guard locations.contains(where: { $0.id == locationID }) else { return }
-        if expanded { expandedLocationIDs.insert(locationID) }
-        else { expandedLocationIDs.remove(locationID) }
+        workspace.setExpanded(expanded, locationID: locationID)
+    }
+
+    var canAddLocation: Bool { mapCenter != nil && !isBusy && !hasAreaDraft }
+
+    func beginVariant()
+    {
+        guard let location = browsedLocation else { return }
+        beginVariant(at: location.id)
+    }
+
+    func beginVariant(at id: UUID)
+    {
+        guard let location = locations.first(where: { $0.id == id }), canBeginVariant(location) else { return }
+        workspace.select(.location(location.id), in: locations)
+        workspace.revealInspector()
+        if workspace.variantDetail == nil { workspace.variantDetail = location.nextVariantDetail }
     }
 
     func addLocation()
     {
-        guard let center = mapCenter else { return }
-        changeLocation { [store, id] in try await store.addLocation(id: id, center: center) }
+        guard let center = mapCenter, !isBusy, !hasAreaDraft else { return }
+        beginDraft(.init(center: center))
+        restoreAutomaticLocationName()
     }
 
-    func copyLocation(_ locationID: UUID, captureID: UUID? = nil)
-    { changeLocation { [store, id] in try await store.copyLocation(id: id, locationID: locationID, captureID: captureID) } }
+    func startArea(_ location: EarthLocationRecord, copying: Bool)
+    {
+        guard !isBusy, !hasAreaDraft, copying || (!location.isFrozen && !locationHasActiveDownloads(location.id)) else { return }
+        beginDraft(.init(location: location, copying: copying))
+    }
+
+    private func beginDraft(_ draft: EarthLocationDraft)
+    {
+        workspace.cancelVariant()
+        dismissSearch()
+        nameSuggestions = []
+        locationDraft = draft
+        workspace.revealInspector()
+        refreshMapSelection()
+        focusArea(draft.location.area)
+    }
+
+    func frameLocation(_ id: UUID)
+    {
+        guard !hasAreaDraft, canChangeWorkspaceSelection, let location = locations.first(where: { $0.id == id }) else { return }
+        if workspace.selection?.locationID != id { selectWorkspaceRow(.location(id)) }
+        else { focusArea(location.area) }
+    }
+
+    private func focusArea(_ area: EarthLocationArea)
+    {
+        let request = try? area.request(detail: .standard)
+        mapFocus = .init(center: area.center, width: request?.widthMeters ?? 1000, height: request?.depthMeters ?? 1000)
+    }
+
+    func leaveArea(then proceed: @escaping @MainActor () -> Void)
+    {
+        guard hasAreaDraft else { proceed(); return }
+        guard !isBusy else { return }
+        if hasChangedArea
+        {
+            let alert = NSAlert()
+            alert.messageText = "Save changes to “" + (selectedEditor?.displayTitle ?? "Location") + "”?"
+            alert.informativeText = "Discarding changes restores the saved area."
+            alert.addButton(withTitle: areaAdjustment == nil ? "Save" : "Apply").isEnabled = canSaveLocation || canApplyAreaAdjustment
+            alert.addButton(withTitle: "Discard").hasDestructiveAction = true
+            alert.addButton(withTitle: "Keep Editing").keyEquivalent = "\u{1b}"
+            switch alert.runModal()
+            {
+                case .alertFirstButtonReturn:
+                    if areaAdjustment != nil { applyAreaAdjustment(then: proceed) }
+                    else { saveLocation(then: proceed) }
+                    return
+                case .alertSecondButtonReturn: break
+                default: return
+            }
+        }
+        discardDraft()
+        proceed()
+    }
+
+    func discardDraft()
+    {
+        guard !isBusy else { return }
+        stopNaming()
+        locationDraft = nil
+        mapEdit.cancel()
+        cancelAreaAdjustment()
+        refreshMapSelection()
+        if let parent = browsedLocation { focusArea(parent.area) }
+    }
+
+    var canSaveLocation: Bool
+    {
+        guard let locationDraft, !isBusy, !resolvingName, namingError == nil else { return false }
+        return (try? locationDraft.validate()) != nil
+    }
+
+    func saveLocation(then completion: @escaping @MainActor () -> Void = {})
+    {
+        guard canSaveLocation, let draft = locationDraft else { return }
+        let job = begin(.editingLocation)
+        jobTask = Task
+        { [weak self] in
+            guard let self else { return }
+            defer { finish(job) }
+            do
+            {
+                try await flushEdits()
+                let record = try await store.saveLocation(id: id, draft: draft)
+                stopNaming()
+                locationDraft = nil
+                adoptEditor(record)
+                workspace.select(.location(draft.location.id), in: locations)
+                focusArea(draft.location.area)
+                finish(job)
+                completion()
+            }
+            catch { jobError = error.localizedDescription; jobFailureStatus = "Location could not be saved" }
+        }
+    }
 
     func canAdjustArea(_ locationID: UUID) -> Bool
     {
@@ -314,6 +593,9 @@ final class EarthProjectViewModel: Identifiable
                 try Task.checkCancellation()
                 adoptEditor(record)
                 mapEdit.cancel()
+                workspace.select(.location(locationID), in: locations)
+                workspace.cancelVariant()
+                workspace.revealInspector()
                 areaAdjustment = adjustment
                 refreshMapSelection()
                 let request = try adjustment.area.request(detail: .standard)
@@ -332,9 +614,6 @@ final class EarthProjectViewModel: Identifiable
         if let location = editingLocation, let request = try? location.area.request(detail: .standard)
         { mapFocus = .init(center: location.area.center, width: request.widthMeters, height: request.depthMeters) }
     }
-
-    func showLocation(_ locationID: UUID)
-    { changeLocation { [store, id] in try await store.editLocation(id: id, locationID: locationID) } }
 
     func canChangeVariantDetail(_ captureID: UUID) -> Bool
     { !isBusy && areaAdjustment == nil && downloadJob(captureID)?.phase.isActive != true && captureStatuses[captureID]?.canChangeDetail == true }
@@ -359,9 +638,27 @@ final class EarthProjectViewModel: Identifiable
         }
     }
 
-    func addVariant(_ locationID: UUID)
+    func renameVariant(_ variantID: UUID, name: String)
     {
-        guard canAddVariant, let confirmation, confirmation.locationID == locationID else { return }
+        guard !isBusy, !hasAreaDraft, downloadJob(variantID)?.phase.isActive != true else { return }
+        let job = begin(.editingVariant, captureID: variantID)
+        jobTask = Task
+        { [weak self] in
+            guard let self else { return }
+            defer { finish(job) }
+            do
+            {
+                try await flushEdits()
+                adoptEditor(try await store.renameVariant(id: id, variantID: variantID, name: name))
+            }
+            catch { jobError = error.localizedDescription; jobFailureStatus = "Rename failed" }
+        }
+    }
+
+    func addVariant(_ locationID: UUID, detail: EarthProjectDetail, name: String)
+    {
+        guard canAddVariant, let parent = browsedLocation, parent.id == locationID,
+              let confirmation = try? EarthConfirmedSelection(location: parent, detail: detail, name: name) else { return }
         let job = begin(.addingVariant)
         jobTask = Task
         { [weak self, captureService] in
@@ -372,36 +669,16 @@ final class EarthProjectViewModel: Identifiable
                 try await flushEdits()
                 let archive = try await captureService.start(selection: confirmation)
                 try await apply(archive: archive)
+                if let selectedCaptureID
+                {
+                    workspace.select(.variant(locationID: locationID, variantID: selectedCaptureID), in: locations)
+                    workspace.revealInspector()
+                }
                 operationCaptureID = selectedCaptureID
                 prepared = nil
                 preview.clear()
             }
             catch { await failed(error, job: job) }
-        }
-    }
-
-    private func changeLocation(_ operation: @escaping @Sendable () async throws -> EarthProjectRecord)
-    {
-        guard !isBusy else { return }
-        cancelAreaAdjustment()
-        let job = begin(.editingLocation)
-        jobTask = Task
-        { [weak self] in
-            guard let self else { return }
-            defer { finish(job) }
-            do
-            {
-                try await flushEdits()
-                let record = try await operation()
-                adoptEditor(record)
-                if let location = editingLocation
-                {
-                    if let request = try? location.area.request(detail: .standard)
-                    { mapFocus = .init(center: location.area.center, width: request.widthMeters, height: request.depthMeters) }
-                    else { mapFocus = .init(center: location.area.center) }
-                }
-            }
-            catch { jobError = error.localizedDescription; jobFailureStatus = "Location unavailable" }
         }
     }
 
@@ -425,6 +702,29 @@ final class EarthProjectViewModel: Identifiable
             return savedStatus
         }
         return captureStatuses[captureID]?.title ?? "Checking files…"
+    }
+
+    @ObservationIgnored var onPreparation: ((EarthProjectCaptureVariant) -> Void)?
+
+    var attentionVariants: [EarthProjectCaptureVariant]
+    {
+        captures.filter
+        { variant in
+            let job = downloadJob(variant.id)
+            return job?.phase == .paused || job?.phase == .failed || captureError(variant.id) != nil ||
+                (export.variantID == variant.id && export.errorMessage != nil)
+        }
+    }
+
+    var activeVariants: [EarthProjectCaptureVariant]
+    {
+        captures.filter
+        { variant in
+            downloadJob(variant.id)?.phase.isActive == true ||
+                (operationCaptureID == variant.id && phase != .idle) ||
+                (selectedCaptureID == variant.id && preview.isLoading) ||
+                (export.variantID == variant.id && export.isLoading)
+        }
     }
 
     func captureError(_ captureID: UUID) -> String?
@@ -621,6 +921,16 @@ final class EarthProjectViewModel: Identifiable
     func updateMap()
     {
         guard !isBusy else { return }
+        if searchChoices.count == 1 { chooseSearchResult(searchChoices[0]) }
+        else if !searchChoices.isEmpty { searchMessage = "Choose a result." }
+        else if let searchResult, searchResult.address == searchAddress { chooseSearchResult(searchResult) }
+        else { requestChoices(submitting: true) }
+    }
+
+    func chooseSearchResult(_ choice: EarthMapSearchResult)
+    {
+        guard !isBusy, choice.address == searchAddress else { return }
+        dismissSearch()
         let address = searchAddress
         let job = begin(.resolving)
         jobTask = Task
@@ -630,7 +940,7 @@ final class EarthProjectViewModel: Identifiable
             do
             {
                 try await flushEdits()
-                let result = try await captureService.search(address: address)
+                let result = try await captureService.search(address: address, choice: choice)
                 try Task.checkCancellation()
                 guard jobID == job, searchAddress == address else { return }
                 searchResult = result
@@ -645,7 +955,7 @@ final class EarthProjectViewModel: Identifiable
         }
     }
 
-    func applyAreaAdjustment()
+    func applyAreaAdjustment(then completion: @escaping @MainActor () -> Void = {})
     {
         guard canApplyAreaAdjustment, let adjustment = areaAdjustment else { return }
         let job = begin(.editingLocation)
@@ -661,6 +971,8 @@ final class EarthProjectViewModel: Identifiable
                 if record.captureLocation?.id == adjustment.locationID { preview.clear() }
                 apply(opened: try await store.open(id: id), restoresEditor: true)
                 await refreshCaptureStatuses()
+                finish(job)
+                completion()
             }
             catch { await failed(error, job: job) }
         }
@@ -716,6 +1028,8 @@ final class EarthProjectViewModel: Identifiable
                   let locationIndex = locations.firstIndex(where: { $0.id == opened.location.id }),
                   let variantIndex = locations[locationIndex].variants.firstIndex(where: { $0.id == variantID }) else { return }
             locations[locationIndex].variants[variantIndex] = opened.variant
+            if opened.prepared?.state == .ready, downloadJob(variantID)?.phase == .complete
+            { onPreparation?(opened.variant) }
             captureStatuses[variantID] = statuses[variantID]
             captureStatusRevisions[variantID, default: 0] &+= 1
             if selectedCaptureID == variantID
@@ -732,20 +1046,30 @@ final class EarthProjectViewModel: Identifiable
         }
     }
 
-    func exportVariant(_ variantID: UUID)
+    func exportStem(for variant: EarthProjectCaptureVariant) -> String
+    {
+        if let manual = export.manualName(for: variant.id) { return manual }
+        guard let location = locations.first(where: { $0.id == variant.locationID }) else { return "" }
+        let naming = settings.settings?.exportFilename ?? EarthExportFilename()
+        return naming.stem(project: displayTitle, location: location.name, variant: variant.customName,
+                           request: variant.capture.request, detail: variant.detail, format: export.format(for: variant.id),
+                           options: export.options(for: variant.id))
+    }
+
+    func exportVariant(_ variantID: UUID, submittedName: String)
     {
         guard !isBusy, downloadJob(variantID)?.phase.isActive != true, captureStatuses[variantID]?.archive?.state == .downloaded else { return }
-        export.export(variantID: variantID, saveEdits: { [weak self] in
+        export.export(variantID: variantID, submittedName: submittedName, saveEdits: { [weak self] in
             guard let self else { throw CancellationError() }
             try await flushEdits()
         }, onFinished: { [weak self] in await self?.refreshAfterExport(variantID) })
     }
 
-    func addExportToQueue(_ variantID: UUID, queue: EarthExportQueue)
+    func addExportToQueue(_ variantID: UUID, queue: EarthExportQueue, submittedName: String)
     {
         guard !isBusy, downloadJob(variantID)?.phase.isActive != true,
               captureStatuses[variantID]?.archive?.state == .downloaded else { return }
-        export.addToQueue(variantID: variantID, queue: queue)
+        export.addToQueue(variantID: variantID, queue: queue, submittedName: submittedName)
         { [weak self] in
             guard let self else { throw CancellationError() }
             try await flushEdits()
@@ -869,6 +1193,7 @@ final class EarthProjectViewModel: Identifiable
 
     private func apply(opened: EarthOpenedProject, restoresEditor: Bool, refreshesExportHistory: Bool = true)
     {
+        updateCardMetadata(opened.record)
         adoptLocations(opened.record.locations)
         selectedCaptureID = opened.record.selectedCaptureID
         downloads.restore(opened.archive)
@@ -884,6 +1209,7 @@ final class EarthProjectViewModel: Identifiable
         if let adjustment = areaAdjustment,
            record.locations.first(where: { $0.id == adjustment.locationID }).map({ adjustment.matches($0) }) != true
         { mapEdit.cancel(); areaAdjustment = nil }
+        updateCardMetadata(record)
         title = record.title
         searchAddress = record.searchAddress
         searchResult = record.searchResult
@@ -893,12 +1219,16 @@ final class EarthProjectViewModel: Identifiable
         refreshMapSelection()
     }
 
+    private func updateCardMetadata(_ record: EarthProjectRecord)
+    {
+        guard record.modifiedAt >= modifiedAt else { return }
+        modifiedAt = record.modifiedAt
+        savedQuery = record.searchAddress
+    }
+
     private func adoptLocations(_ values: [EarthLocationRecord])
     {
-        let previousIDs = Set(locations.map(\.id))
-        let currentIDs = Set(values.map(\.id))
-        expandedLocationIDs.formIntersection(currentIDs)
-        expandedLocationIDs.formUnion(currentIDs.subtracting(previousIDs))
+        workspace.reconcile(previous: locations, current: values)
         locations = values
     }
 
@@ -956,7 +1286,7 @@ final class EarthProjectViewModel: Identifiable
     {
         confirmation = nil
         mapInputError = nil
-        guard let location = editingLocation else { return }
+        guard let location = selectedEditor else { return }
         do { confirmation = try EarthConfirmedSelection(location: location) }
         catch { mapInputError = error.localizedDescription }
     }
@@ -972,27 +1302,19 @@ final class EarthProjectViewModel: Identifiable
             while hasPendingEdits
             {
                 let searchValue = pendingSearch
-                let locationValues = pendingLocations
                 let titleValue = pendingTitle
                 pendingSearch = nil
-                pendingLocations = [:]
                 pendingTitle = nil
                 do
                 {
-                    let record = try await store.updateEditor(id: id, title: titleValue, searchAddress: searchValue, locations: locationValues)
-                    for (locationID, submitted) in locationValues
-                    {
-                        guard let index = locations.firstIndex(where: { $0.id == locationID }), locations[index].edit == submitted,
-                              let saved = record.locations.first(where: { $0.id == locationID }) else { continue }
-                        locations[index].name = saved.name
-                    }
+                    let saved = try await store.updateEditor(id: id, title: titleValue, searchAddress: searchValue)
+                    updateCardMetadata(saved)
                     persistenceError = nil
                 }
                 catch
                 {
                     let hasNewEdits = hasPendingEdits
                     if pendingSearch == nil { pendingSearch = searchValue }
-                    for (key, value) in locationValues where pendingLocations[key] == nil { pendingLocations[key] = value }
                     if pendingTitle == nil { pendingTitle = titleValue }
                     persistenceError = error.localizedDescription
                     if !hasNewEdits { return }

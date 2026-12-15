@@ -9,6 +9,11 @@ struct EarthPreviewBounds: Sendable
     private(set) var maximum: SIMD3<Float>
     var center: SIMD3<Float> { minimum + (maximum - minimum) * 0.5 }
     var dimensions: SIMD3<Float> { maximum - minimum }
+    var dimensionLabel: String
+    {
+        let size = dimensions
+        return String(format: "Width (X) %.1f m · Height (Y) %.1f m · Depth (Z) %.1f m", size.x, size.y, size.z)
+    }
 
     init(_ bounds: EarthBounds)
     {
@@ -179,5 +184,28 @@ struct EarthPreviewMemoryPlan: Sendable
         sceneBytes = try EarthPreviewMemoryCost.sum(sceneBytes, extra)
         largestPartBytes = max(largestPartBytes, allocatedBytes)
         try budget.admit(sceneBytes: sceneBytes, largestPartBytes: largestPartBytes)
+    }
+}
+
+/// Captured at the failing check. Incomplete estimates never extrapolate
+/// unchecked models and driver measurements remain separate from estimates.
+struct EarthPreviewMemoryReport: LocalizedError, Sendable
+{
+    let budget: EarthPreviewMemoryBudget
+    let total: Int
+    var checked = 0
+    var estimate: EarthPreviewMemoryCost?
+    var headroom: Int?
+    var measuredUpload: Int?
+    var measuredDevice: Int?
+    var cause = EarthRegionPreviewError.workingSet
+
+    var errorDescription: String? { cause.errorDescription }
+    var estimateLabel: String { checked < total ? "Partial estimate · \(checked) of \(total) parts" : "Estimate · all \(total) parts" }
+
+    func bytes(_ value: Int?) -> String
+    {
+        guard let value else { return "Unavailable" }
+        return ByteCountFormatter.string(fromByteCount: Int64(value), countStyle: .memory)
     }
 }

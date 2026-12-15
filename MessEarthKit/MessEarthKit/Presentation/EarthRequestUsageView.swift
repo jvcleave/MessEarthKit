@@ -144,6 +144,7 @@ struct EarthRequestUsageView: View
 {
     let viewModel: EarthRequestUsageViewModel
     @Binding var showsDetails: Bool
+    @State private var confirmsClear = false
 
     var body: some View
     {
@@ -161,7 +162,15 @@ struct EarthRequestUsageView: View
                     else { Text("Loading local request history…") }
                 }
                 Spacer()
-                Button("Clear counter", action: viewModel.clearCounter).disabled(viewModel.isClearing)
+                Button("Clear Counter…") { confirmsClear = true }
+                    .disabled(viewModel.isClearing || viewModel.display == nil)
+                    .alert("Clear local request history?", isPresented: $confirmsClear)
+                    {
+                        Button("Clear Counter", role: .destructive, action: viewModel.clearCounter)
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("This erases the request counts stored by this app. Captures, saved keys, Google usage and billing stay unchanged.")
+                    }
                     .help("Clears local request statistics only. Captures, keys, and Google usage are unchanged.")
             }
             if let display = viewModel.display
@@ -176,8 +185,6 @@ struct EarthRequestUsageView: View
                 }
             }
         }
-        .font(.caption)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

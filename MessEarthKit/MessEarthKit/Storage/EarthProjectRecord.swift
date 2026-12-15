@@ -23,6 +23,17 @@ struct EarthMapSearchResult: Codable, Equatable, Sendable
     let address: String
     let title: String
     let origin: EarthGeographicOrigin
+
+    static func coordinates(_ address: String) throws -> Self?
+    {
+        let query = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard query.contains(","), query.allSatisfy({ $0.isNumber || $0.isWhitespace || ",.+-".contains($0) }) else { return nil }
+        let fields = query.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard fields.count == 2, let latitude = Double(fields[0]), let longitude = Double(fields[1]),
+              let origin = try? EarthGeographicOrigin(latitude: latitude, longitude: longitude)
+        else { throw EarthImportError.invalidContent("Enter latitude from −90 to 90 and longitude from −180 to 180, separated by a comma.") }
+        return .init(address: address, title: query, origin: origin)
+    }
 }
 
 struct EarthProjectCapture: Codable, Equatable, Sendable

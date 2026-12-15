@@ -16,12 +16,14 @@ struct EarthProjectExportResult: Sendable
 
 enum EarthProjectExportError: Error, LocalizedError, Sendable
 {
+    case unsupportedQueuedVertexColors
     case historyNotSaved(record: EarthProjectExportRecord, reason: String)
 
     var errorDescription: String?
     {
         switch self
         {
+            case .unsupportedQueuedVertexColors: "This queued USDZ requires vertex colors. Queue a new export without vertex colors or run this request on macOS 26 or later."
             case let .historyNotSaved(_, reason): "The export was saved, but its export history could not be recorded. The file is retained. \(reason)"
         }
     }
@@ -57,7 +59,7 @@ actor EarthProjectExportService
         self.cityLookup = cityLookup
     }
 
-    func queuedRequest(variantID: UUID, options: EarthExportOptions, format: EarthExportFormat, optimization: EarthExportOptimizationSettings) async throws -> EarthQueuedExportRequest
+    func queuedRequest(variantID: UUID, options: EarthExportOptions, format: EarthExportFormat, optimization: EarthExportOptimizationSettings, submittedName: String? = nil) async throws -> EarthQueuedExportRequest
     {
         let source = try await store.openVariant(id: projectID, variantID: variantID)
         guard source.archive.state == .downloaded else { throw EarthGLBExportError.sourceChanged }
@@ -72,9 +74,10 @@ actor EarthProjectExportService
             detail: source.variant.detail,
             source: source.variant.capture,
             preparationProfile: source.variant.preparation?.profile ?? EarthPreparationProfile(name: "Project preview"),
-            options: options,
+            options: format.deliveryOptions(options),
             format: format,
-            optimization: optimization
+            optimization: optimization,
+            submittedName: submittedName
         )
         try request.validate()
         return request
@@ -82,14 +85,19 @@ actor EarthProjectExportService
 
     func export(
         variantID: UUID,
-        options: EarthExportOptions,
+        options requestedOptions: EarthExportOptions,
         format: EarthExportFormat = .glb,
         optimization: EarthExportOptimizationSettings = .init(),
+        submittedName: String? = nil,
         queuedRequest: EarthQueuedExportRequest? = nil,
         exportID: UUID = UUID(),
         progress: @escaping @Sendable (EarthProjectExportProgress) -> Void
     ) async throws -> EarthProjectExportResult
     {
+        // A saved queue request must never silently change its submitted channels.
+        if !format.supportsVertexColors, queuedRequest?.options.includeVertexColors == true
+        { throw EarthProjectExportError.unsupportedQueuedVertexColors }
+        let options = format.deliveryOptions(requestedOptions)
         guard !isWorking else { throw EarthProjectCaptureError.workInProgress }
         isWorking = true
         defer { isWorking = false }
@@ -162,7 +170,7 @@ actor EarthProjectExportService
               current.locations.first(where: { $0.id == source.location.id })?.name == source.location.name
         else { throw EarthGLBExportError.sourceChanged }
         let name = (queuedRequest?.locationName ?? source.location.name).exportName(request: source.variant.capture.request)
-        let output = try await files.newExportDestination(projectID: projectID, name: name, detail: source.variant.detail, options: options, format: format, exportID: exportID)
+        let output = try await files.newExportDestination(projectID: projectID, name: name, detail: source.variant.detail, options: options, format: format, submittedName: queuedRequest?.submittedName ?? submittedName, exportID: exportID)
         let fileURL: URL
         var infoWarning: String?
         do

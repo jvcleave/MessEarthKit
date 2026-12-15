@@ -7,10 +7,14 @@ struct EarthConfirmedSelection: Sendable, Equatable
     let area: EarthLocationArea
     let detail: EarthProjectDetail
     let request: EarthDownloadRequest
+    let customName: String?
+    let expectedDetail: EarthProjectDetail
 
-    init(location: EarthLocationRecord) throws
+    init(location: EarthLocationRecord, detail requested: EarthProjectDetail? = nil, name: String = "") throws
     {
-        let detail = location.nextVariantDetail
+        customName = try EarthProjectCaptureVariant.normalizedName(name)
+        expectedDetail = location.nextVariantDetail
+        let detail = requested ?? expectedDetail
         locationID = location.id
         area = location.area
         self.detail = detail
@@ -60,13 +64,20 @@ actor EarthProjectCaptureService
     }
 
     /// Searching moves a map starting point without creating or moving areas.
-    func search(address: String) async throws -> EarthMapSearchResult
+    func search(address: String, choice: EarthMapSearchResult? = nil) async throws -> EarthMapSearchResult
     {
         guard !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               try await store.record(id: id).searchAddress == address else { throw EarthProjectCaptureError.invalidInput }
         let record = try await store.record(id: id)
-        if let cached = record.searchResult, cached.address == address { return cached }
-        let result = try await lookup(address)
+        let result: EarthMapSearchResult
+        if let choice
+        {
+            guard choice.address == address else { throw EarthProjectCaptureError.changedSelection }
+            result = choice
+        }
+        else if let cached = record.searchResult, cached.address == address { return cached }
+        else if let coordinates = try EarthMapSearchResult.coordinates(address) { result = coordinates }
+        else { result = try await lookup(address) }
         try Task.checkCancellation()
         _ = try await store.recordSearch(id: id, result: result)
         return result
@@ -76,7 +87,7 @@ actor EarthProjectCaptureService
     {
         let record = try await store.record(id: id)
         guard let location = record.locations.first(where: { $0.id == selection.locationID }),
-              location.area == selection.area, location.nextVariantDetail == selection.detail
+              location.area == selection.area, location.nextVariantDetail == selection.expectedDetail
         else { throw EarthProjectStoreError.changedLocation }
         let directory = try await files.newArtifactDirectory(projectID: id, kind: .sources)
         let archive = try await EarthSourceArchive.create(request: selection.request, directoryURL: directory)

@@ -43,11 +43,15 @@ MessEarthKit organise your captures.
 
 ## Create a project
 
-1. Open MessEarthKit and choose **New** in the Projects toolbar.
+1. Open MessEarthKit and choose **New Project** in the Projects toolbar.
 2. Give the project a name.
-3. Open the project to work with its map, locations and capture variants.
+3. Search the map or pan to the area you want to capture.
 
-Edits save automatically. Projects are stored under
+To reopen a project, click its card in **Projects**. Search by project name,
+location or saved query. Use the card menu to rename or delete a project.
+You can open a project even when its map thumbnail is unavailable.
+
+Project titles save automatically. Projects are stored under
 `~/Documents/MessEarthKit/projects/` by default.
 
 To choose another location, open **Settings → Storage → Move Storage…** and
@@ -58,17 +62,14 @@ remembered across launches. See [storage details](docs/APP_STORAGE.md#moving-sto
 
 ## Capture an area
 
-1. Enter an address and choose **Update Map**, or pan and zoom to your area.
-2. Choose **Add Location**. The new location uses the current map centre.
-3. Keep its automatic city/coordinate name or enter your own name. Every location
-   header offers **Rename…**, including collapsed and existing locations. In that
-   dialog, enter a name or choose **Auto**, then **Rename** to save it.
-4. Set **Width (m)** and **Height (m)**. You can also move or resize the map box,
-   or use **Draw Area** to draw a new rectangle. Choose **Done** when finished.
-5. Choose **Add Variant**, then select that variant's **Detail**.
-6. Choose **Download** on the variant card.
-
-![Chicago capture area on the map, with variant and export controls](docs/screenshots/capture-area.png)
+1. Search for a place or enter decimal latitude and longitude, such as
+   `41.88, -87.62`. Choose a result or pan to the desired map centre.
+2. Choose **Add Location**. Use **Auto** for place suggestions, choose coordinates or type a name.
+3. Set **Width (m)** and **Depth (m)** or use **Draw Area** and adjust the box.
+   **Done** exits drawing. Choose **Save Location** to keep the area.
+4. Select the location and choose **Add Variant**. Pick **Detail**, optionally
+   enter a name, then choose **Create Variant**.
+5. Choose **Download** in the selected variant’s inspector.
 
 Adding a location or variant does not download Google tiles. **Download** starts
 acquisition for that variant's saved area and detail. Use **Pause Download** and
@@ -84,23 +85,26 @@ variant starts downloading. **Adjust Area** can update all pending variants
 before any completes; afterward, use **Duplicate** for a different area.
 Whole intersecting tiles can extend beyond the drawn rectangle.
 
-Use the arrow beside a location's name to expand or collapse it independently.
-Collapsed locations show their dimensions and variant count, active progress
-and pause/cancel controls, and an indicator for errors. The current location
-starts expanded; new and duplicated locations expand automatically. Expansion
-choices are remembered while navigating the app and reset when it restarts.
+Select a location to edit its area or a variant to inspect its files. Use
+**Filter Locations** to find either by name. **Reveal** returns to a hidden
+selection. The project remembers the selected row, expanded locations, map view
+and preferred pane layout across launches. In a narrow window, use **Locations**
+and **Toggle Inspector** to switch panes. **Activity** shows running jobs across
+projects, including jobs hidden by a filter or collapsed branch. **Show Source**
+opens the matching variant. Recently Completed keeps up to ten shortcuts for
+the current session.
 
 ## Preview
 
 Choose **Preview** after a downloaded variant finishes preparing. If preparation
 was cancelled or failed, Preview can retry it offline.
 
-The **Display** menu offers:
+Choose a display mode in the toolbar.
 
 | Mode | Appearance |
 | --- | --- |
-| **Wireframe (no textures)** | Triangle edges; the default. |
-| **Solid (no textures)** | Neutral shaded surfaces. |
+| **Wireframe** | Triangle edges; the default. |
+| **Solid** | Neutral shaded surfaces. |
 | **Textured** | Captured imagery and materials. |
 
 **Wireframe preview**
@@ -115,43 +119,58 @@ For larger captures, switch from **Entire Region** to **Model Parts** and use
 **Previous** / **Next** to view one part at a time. Solid and Wireframe skip
 texture uploads. Preview still needs enough memory for the selected geometry.
 
+The Preview inspector shows the applied memory budget and model dimensions.
+After a memory failure, check the estimates and measured allocations in the
+inspector. Use the suggested display or part controls to retry.
+Changing mode or reloading resets the camera. Drag to orbit, Shift-drag to pan
+and scroll to zoom. With the viewport focused, use the arrow keys to orbit,
+Shift and the arrows to pan, + or − to zoom, and 0 to reset.
 Preview choices do not change downloaded files or export options.
 
 ## Export
 
-1. Return to the project's variant cards and find the variant you want to export.
-2. In its **Export** section, select **GLB**, **Optimized GLB**, **USDZ** or **Optimized USDZ**,
+1. Return to the project and select the variant in the sidebar.
+2. In **Export & Saved Files**, select **GLB**, **Optimized GLB**, **USDZ** or **Optimized USDZ**,
    then choose the included contents with the checkboxes.
    Export appears after the download is complete and becomes available when the
    queued preparation finishes or is cancelled.
-3. Choose the matching **Export** button. Preparation runs offline first if needed.
+3. Review the filename or enter your own name without the extension.
+   **Auto** restores the pattern from **Settings → Export Filenames**.
+   Choose the matching **Export** button. Preparation runs offline first if needed.
 4. Choose **Show in Finder** beside the completed export.
 
-For a batch, choose **ADD TO QUEUE** beside a variant's Export button. Open
-**QUEUE MANAGER** on the home screen or beneath a project's locations to review
-exports from all projects. Check the pending items you want and choose **START**.
-After the queue finishes or stops, **COLLECT…** copies checked completed results
+For a batch, choose **Add to Queue** beside a variant's Export button. Open
+**Queue Manager** on the home screen or in the project toolbar to review
+exports from all projects. Check the pending items you want and choose **Start Checked**.
+After the queue finishes or stops, **Collect Checked…** copies checked completed results
 into a new batch folder inside the folder you select. You can uncheck, reorder,
 remove or retry entries; saved exports stay in project history. The queue is
 saved across launches and always reopens stopped. See the
 [queue contract](docs/TECHNICAL_REFERENCE.md#global-variant-export-queue).
 
-Choose **VIEW** beside a completed export to open it in a separate model viewer.
+Select **Exported Files** in the project sidebar to manage all tracked files,
+including files retained after deleting a location or variant.
+Use **Share…** for standalone models or **Share as ZIP…** to include available
+GLB information companions. Check multiple files here or in Queue Manager
+to share them together.
+Choose **View** beside a completed export to open it in a separate model viewer.
 Use its **Export** picker to switch among that variant's files, including regular
 and optimized GLB/USDZ. Drag to orbit, Shift-drag or right-drag to pan, scroll to zoom,
 and choose **Frame All** to fit the model. The viewer shows format, file size,
 vertices and triangles from the saved file. It does not need the source capture
 or preparation folders. Closing the window cancels loading and releases its model.
 
-The toggles select vertex colors, UV coordinates, materials and texture
-images; all start enabled. Positions and triangle indices are always included.
+The available channels start enabled. On macOS versions before 26, the app
+omits vertex colors from USDZ and Optimized USDZ. Choose GLB or Optimized GLB
+to retain vertex colors on those systems. Switching formats preserves your
+GLB color choice. Positions and triangle indices are always included.
 Enabling textures enables UVs and materials; disabling either UVs or materials
 also disables textures. Placement, capture identity and attribution are always
 retained. New combined exports omit normals. The exported-model viewer generates
 flat normals from the delivered triangles when loading them.
 
-Filenames include the selected contents. For example,
-`Chicago_41.88_-87.63_40000m2_Standard_geom_vcol_uv_mat_tex.glb` contains geometry (`geom`,
+Default filenames include the selected contents. For example,
+`Millennium_Park_Standard_geom_vcol_uv_mat_tex.glb` contains geometry (`geom`,
 positions and triangle indices), vertex colors (`vcol`), UVs,
 materials (`mat`) and texture images (`tex`). Omitted channels have no tag;
 geometry-only exports end in `_geom.glb`.
@@ -160,10 +179,9 @@ Exports are saved in the project's `output/<export UUID>/` folder. Exporting
 again creates another file and keeps earlier exports in the history. Export
 does not require the whole capture to fit in Preview.
 
-Automatic location names show the city, latitude/longitude rounded to two decimal
+Automatic city labels show the city, latitude/longitude rounded to two decimal
 places and capture area (width × height) in square meters, for example
-`Chicago (41.88, -87.63), 40,000 m²`. Automatic filenames use `40000m2` for that
-area. Capture data and exported metadata retain full coordinate precision.
+`Chicago (41.88, -87.63), 40,000 m²`. Enable **Requested area** to include `40000m2` in filenames. Capture data and exported metadata retain full coordinate precision.
 
 Choose **Rename… → Auto** to fill a city/latitude/longitude/area filename from that
 export's saved capture location and dimensions, including exports with older or custom names.
@@ -189,8 +207,9 @@ original texture dimensions. Protected mesh borders and appearance can limit
 reduction; smaller files are not guaranteed. Omitted output channels do not
 constrain optimization. Nearest texture filtering requires
 GLB because standard USD materials cannot express it faithfully. The same applies
-to textured meshes with varying vertex colors; untextured colors and constant
-texture tint are supported. See the
+to textured meshes with varying vertex colors when exporting those colors.
+On macOS 26 and later, USDZ also offers untextured vertex colors and constant
+texture tint. See the
 [USDZ contract](docs/TECHNICAL_REFERENCE.md#usdz-output-and-optimization).
 
 Export choices leave downloaded and prepared sources intact. Omitting images
@@ -237,6 +256,10 @@ distinguishes recognized Google failures without displaying the server body.
 | Key field is empty after relaunch | Choose **Save Key in Keychain** in Settings to retain the key across launches. If already saved, check the Keychain item's app access; see [credential storage details](docs/TECHNICAL_REFERENCE.md#credentials). |
 
 ### HTTP 403 and rotating IPv6 addresses
+
+**Settings → Network & IP Restrictions → Check Public IPs** contacts
+[ipify](https://www.ipify.org/) only when requested. It shows the public
+addresses that service sees, which can differ from the route to Google Cloud.
 
 An IP-restricted key can work over IPv4 while Google rejects requests over IPv6.
 Temporary IPv6 addresses can rotate, so allowing an individual address may fix

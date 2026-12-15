@@ -27,7 +27,7 @@ enum EarthAppFilesError: Error, Equatable, LocalizedError, Sendable
             case .deletionIncomplete: "Deletion could not finish or fully restore its files. Refresh the project to review its saved state. Retained files may be in Trash or the project's deletion folder."
             case .renameIncomplete: "Rename could not finish or fully restore its files. Reload export history and review the export folder in Finder."
             case .exportChanged: "The exported file changed while the viewer was loading. Open it again."
-            case .exportInUse: "An export is still loading in the viewer. Close it or wait for loading to finish before changing its files."
+            case .exportInUse: "Wait for viewing, collection or sharing to finish before changing this export."
             case .invalidExportName: "Enter a shorter filename using letters, numbers, spaces, periods, hyphens or underscores. The export extension is kept."
         }
     }
@@ -353,9 +353,10 @@ actor EarthAppFiles
         try newExportDestination(projectID: projectID, name: name, detail: detail, options: options, format: .glb)
     }
 
-    func newExportDestination(projectID: UUID, name: String, detail: EarthProjectDetail, options: EarthExportOptions, format: EarthExportFormat, exportID: UUID = UUID()) throws -> EarthProjectExportDestination
+    func newExportDestination(projectID: UUID, name: String, detail: EarthProjectDetail, options: EarthExportOptions, format: EarthExportFormat, submittedName: String? = nil, exportID: UUID = UUID()) throws -> EarthProjectExportDestination
     {
-        let fileName = try exportFileName(name: name, detail: detail, options: options, format: format)
+        let fileName = try submittedName.map { try EarthExportFilename.validated($0, format: format) }
+            ?? exportFileName(name: name, detail: detail, options: options, format: format)
         let parent = try artifactParent(projectID: projectID, kind: .output)
         try ensureManagedDirectory(parent)
         let directory = parent.appendingPathComponent(exportID.uuidString, isDirectory: true)
@@ -469,21 +470,61 @@ actor EarthAppFiles
               !resolved.pathComponents.map({ $0.lowercased() }).starts(with: storageRootURL.resolvingSymlinksInPath().pathComponents.map { $0.lowercased() }),
               FileManager.default.isWritableFile(atPath: parent.path)
         else { throw EarthAppFilesError.invalidLocation }
+        defer { withExtendedLifetime(access) {} }
+        let items = try entries.map
+        { entry in
+            try entry.validate()
+            guard let item = EarthShareItem(entry: entry) else { throw EarthAppFilesError.missingFile }
+            return item
+        }
+        return try await withExportFiles(items, companions: true)
+        { copies in try await EarthExportCollection.copy(files: copies, to: resolved, progress: progress) }
+    }
+
+    func shareExports(_ items: [EarthShareItem], zipped: Bool, progress: @escaping @Sendable (Int, Int) -> Void,
+                      present: @escaping @Sendable ([URL]) async throws -> Void) async throws
+    {
+        try await withExportFiles(items, companions: zipped)
+        { files in
+            guard zipped else { try await present(files.map(\.source)); return }
+            let manager = FileManager.default
+            let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            do { try manager.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]) }
+            catch { throw EarthShareError.archive }
+            do
+            {
+                let archive = try await EarthShareArchive.prepare(files: files, in: folder, progress: progress)
+                try Task.checkCancellation()
+                try await present([archive])
+            }
+            catch
+            {
+                do { try manager.removeItem(at: folder) }
+                catch { throw EarthShareError.cleanup }
+                throw error
+            }
+            do { try manager.removeItem(at: folder) }
+            catch { throw EarthShareError.cleanup }
+        }
+    }
+
+    private func withExportFiles<Result: Sendable>(_ items: [EarthShareItem], companions: Bool,
+                                                  operation: @Sendable ([EarthExportCollectionFile]) async throws -> Result) async throws -> Result
+    {
+        guard !items.isEmpty, !isMovingStorage, !storageWasMoved else { throw EarthAppFilesError.invalidLocation }
         var tokens: [UUID] = []
         defer
         {
             for token in tokens { exportReads.removeValue(forKey: token) }
-            withExtendedLifetime(access) {}
             withExtendedLifetime(rootAccess) {}
         }
         var copies: [EarthExportCollectionFile] = []
         var names: Set<String> = []
         var histories: [UUID: [EarthProjectExportRecord]] = [:]
-        for entry in entries
+        for item in items
         {
-            try entry.validate()
-            guard entry.phase == .complete, let saved = entry.result else { throw EarthAppFilesError.missingFile }
-            let projectID = entry.request.projectID
+            try Task.checkCancellation()
+            let projectID = item.projectID
             if histories[projectID] == nil
             {
                 do { histories[projectID] = try await EarthProjectExportHistoryStore(projectID: projectID, files: self).records() }
@@ -491,19 +532,20 @@ actor EarthAppFiles
                 {
                     // A published result with an explicit failed history write
                     // retains its own validated reference, even if history is bad.
-                    guard entry.isUnrecorded else { throw error }
+                    guard item.unrecorded != nil else { throw error }
                 }
             }
             // Reentrancy during history I/O must not admit a storage move.
             guard !isMovingStorage, !storageWasMoved else { throw EarthStorageMoveError.busy }
             let record: EarthProjectExportRecord
-            if let current = histories[projectID]?.first(where: { $0.id == saved.id }) { record = current }
-            else if entry.isUnrecorded { record = saved }
-            else { throw EarthAppFilesError.missingFile }
+            if let current = histories[projectID]?.first(where: { $0.id == item.exportID }) { record = current }
+            else if let fallback = item.unrecorded { record = fallback }
+            else { throw EarthShareError.unavailable(item.name) }
+            guard record.variantID == item.variantID, record.id == item.exportID else { throw EarthAppFilesError.invalidMetadata }
             let source = try exportFileURL(projectID: projectID, record: record)
-            guard try exportFileByteCount(projectID: projectID, record: record) != nil else { throw EarthAppFilesError.missingFile }
+            guard try exportFileByteCount(projectID: projectID, record: record) != nil else { throw EarthShareError.unavailable(item.name) }
             let companion = EarthGLBInfo.companionURL(source)
-            let hasCompanion = try record.format.isGLB && attributes(companion) != nil
+            let hasCompanion = try companions && record.format.isGLB && attributes(companion) != nil
             if hasCompanion
             {
                 _ = try checkedManagedURL(companion)
@@ -532,7 +574,8 @@ actor EarthAppFiles
             exportReads[token] = (projectID, record.id)
             tokens.append(token)
         }
-        return try await EarthExportCollection.copy(files: copies, to: resolved, progress: progress)
+        try Task.checkCancellation()
+        return try await operation(copies)
     }
 
     /// Keep the optional companion with its GLB. All moves and the metadata

@@ -1,4 +1,3 @@
-import MessEarthKit
 import SwiftUI
 
 struct EarthLocationEditorView: View
@@ -6,47 +5,55 @@ struct EarthLocationEditorView: View
     let location: EarthLocationRecord
     let project: EarthProjectViewModel
     let library: EarthProjectLibraryViewModel
+    @FocusState private var nameFocused: Bool
 
     var body: some View
     {
         Group
         {
-            HStack
+            if let draft = project.locationDraft, draft.original == nil
             {
-                TextField("Name", text: Binding(get: { project.editingLocation?.title ?? "" }, set: project.setLocationTitle))
-                Button("Auto", action: project.restoreAutomaticLocationName)
-                    .buttonStyle(.bordered).controlSize(.small)
-                    .help("Restore automatic city and coordinate naming for this location.")
-            }.disabled(project.areaAdjustment != nil)
-            Group
-            {
-                TextField("Width (m)", text: Binding(get: { project.displayedLocationArea?.widthMeters ?? "" }, set: project.setWidth))
-                TextField("Height (m)", text: Binding(get: { project.displayedLocationArea?.heightMeters ?? "" }, set: project.setHeight))
-            }.disabled(location.isFrozen)
-            if project.areaAdjustment != nil
-            {
+                TextField("Name", text: Binding(get: { project.locationDraft?.location.title ?? "" }, set: project.setLocationTitle))
+                    .focused($nameFocused)
+                    .onAppear { nameFocused = true }
                 HStack
                 {
-                    Button("Apply Area", action: project.applyAreaAdjustment).disabled(!project.canApplyAreaAdjustment)
-                    Button("Cancel Adjustment", action: project.cancelAreaAdjustment)
+                    EarthAutomaticNameMenu(area: location.area, names: project.nameSuggestions,
+                                           refresh: project.restoreAutomaticLocationName, choose: project.chooseSuggestedName)
+                    Button("Use Coordinates", action: project.useCoordinates)
+                    if project.resolvingName { ProgressView().controlSize(.small) }
                 }
+                if let error = project.namingError { EarthErrorMessage(error) }
             }
-            else if location.isFrozen
+            else { Text(location.displayTitle) }
+            LabeledContent("Center", value: EarthLocationDraft.coordinates(location.area.center))
+            Button("Use Map Center", action: project.useMapCenter).disabled(project.mapCenter == nil)
+            TextField("Width (m)", text: Binding(get: { project.displayedLocationArea?.widthMeters ?? "" }, set: project.setWidth))
+            TextField("Depth (m)", text: Binding(get: { project.displayedLocationArea?.heightMeters ?? "" }, set: project.setHeight))
+            if let adjustment = project.areaAdjustment
             {
-                Button("Adjust Area") { project.adjustLocationArea(location.id) }
-                    .disabled(!project.canAdjustArea(location.id))
-            }
-            if project.areaAdjustment != nil
-            {
-                Text("Move or resize the capture box, then Apply Area to update all pending variants. Earlier download files are retained.")
-                    .font(.caption).foregroundStyle(.secondary)
+                Text("Applying changes updates all \(adjustment.expectedVariants.count) pending variants. Earlier downloads are retained.")
+                HStack
+                {
+                    Button("Apply Area") { project.applyAreaAdjustment() }.disabled(!project.canApplyAreaAdjustment)
+                    Button("Cancel Adjustment", action: project.discardDraft)
+                }
             }
             else
             {
-                Button("Add Variant") { project.addVariant(location.id) }
-                    .disabled(!project.canAddVariant || !library.canStartWork)
+                if let error = project.namingError, project.locationDraft?.original != nil
+                {
+                    EarthErrorMessage(error)
+                    Button("Retry Auto", action: project.restoreAutomaticLocationName)
+                }
+                HStack
+                {
+                    Button(project.locationDraft?.original == nil ? "Save Location" : "Save Changes") { project.saveLocation() }
+                        .disabled(!project.canSaveLocation)
+                    Button("Cancel", action: project.discardDraft)
+                }
             }
         }
-        .disabled(project.isBusy || !project.canEditCurrentLocation || !library.canStartWork)
+        .disabled(project.isBusy || !library.canStartWork)
     }
 }

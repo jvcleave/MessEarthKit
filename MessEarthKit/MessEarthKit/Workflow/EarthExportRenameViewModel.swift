@@ -19,7 +19,7 @@ final class EarthExportRenameViewModel: Identifiable
     init(record: EarthProjectExportRecord, automaticName: @escaping @Sendable () async throws -> String)
     {
         self.record = record
-        name = String(record.fileName.dropLast(4))
+        name = String(record.fileName.dropLast(record.format.fileExtension.count + 1))
         self.automaticName = automaticName
     }
 
@@ -42,7 +42,8 @@ final class EarthExportRenameViewModel: Identifiable
             {
                 let value = try await automaticName()
                 guard let self, generation == job, !Task.isCancelled else { return }
-                name = value.lowercased().hasSuffix(".glb") ? String(value.dropLast(4)) : value
+                let suffix = "." + record.format.fileExtension
+                name = value.lowercased().hasSuffix(suffix) ? String(value.dropLast(suffix.count)) : value
                 isResolving = false
                 task = nil
             }

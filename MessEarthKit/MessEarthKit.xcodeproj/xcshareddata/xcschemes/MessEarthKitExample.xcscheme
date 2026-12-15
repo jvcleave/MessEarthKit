@@ -16,7 +16,7 @@
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "0322DC0D30918E2700993292"
                BuildableName = "MessEarthKit.app"
-               BlueprintName = "MessEarthKit"
+               BlueprintName = "MessEarthKitExample"
                ReferencedContainer = "container:MessEarthKit.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
@@ -47,7 +47,7 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "0322DC0D30918E2700993292"
             BuildableName = "MessEarthKit.app"
-            BlueprintName = "MessEarthKit"
+            BlueprintName = "MessEarthKitExample"
             ReferencedContainer = "container:MessEarthKit.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
@@ -71,7 +71,7 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "0322DC0D30918E2700993292"
             BuildableName = "MessEarthKit.app"
-            BlueprintName = "MessEarthKit"
+            BlueprintName = "MessEarthKitExample"
             ReferencedContainer = "container:MessEarthKit.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>

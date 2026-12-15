@@ -44,6 +44,7 @@ final class EarthSettingsViewModel
         }
     }
 
+    var hasPendingSave: Bool { settingsTask != nil || pendingSettings != nil }
     var canMoveStorage: Bool { loadTask == nil && settingsTask == nil && pendingSettings == nil && !isSavingKey && !usage.isClearing }
 
     func suspendForStorageMove() async
@@ -95,6 +96,43 @@ final class EarthSettingsViewModel
         }
     }
 
+    func waitForSettings() async { await loadTask?.value }
+
+    func setWorkspace(_ preferences: EarthWorkspacePreferences?, projectID: UUID)
+    {
+        guard var settings, settings.workspaces?[projectID] != preferences else { return }
+        if settings.workspaces == nil { settings.workspaces = [:] }
+        settings.workspaces?[projectID] = preferences
+        self.settings = settings
+        pendingSettings = settings
+        savePendingSettings()
+    }
+
+    func finishSaving() async
+    {
+        await settingsTask?.value
+    }
+
+    func setConsoleLink(_ link: String?)
+    {
+        guard var settings, link.map({ EarthNetworkSettings.consoleURL($0) != nil }) ?? true else { return }
+        settings.consoleLink = link
+        self.settings = settings
+        pendingSettings = settings
+        savePendingSettings()
+    }
+
+    var naming: EarthExportFilename { settings?.exportFilename ?? EarthExportFilename() }
+
+    func setNaming(_ value: EarthExportFilename)
+    {
+        guard var settings, !value.fields.isEmpty else { return }
+        settings.exportFilename = value
+        self.settings = settings
+        pendingSettings = settings
+        savePendingSettings()
+    }
+
     func setShowsUsageDetails(_ value: Bool)
     {
         guard var settings else { return }
@@ -139,14 +177,28 @@ struct EarthSettingsView: View
     {
         Form
         {
+            if let error = viewModel.settingsError
+            {
+                Section(viewModel.settings == nil ? "Couldn’t Load Settings" : "Changes Not Saved")
+                {
+                    EarthErrorMessage(error)
+                    if viewModel.settings == nil { Button("Retry Loading", action: viewModel.reloadSettings) }
+                    else { Button("Retry Save", action: viewModel.savePendingSettings) }
+                }
+            }
             Section("Storage")
             {
-                Text(application.storageDirectoryPath).textSelection(.enabled).font(.caption)
+                LabeledContent("Current Folder")
+                {
+                    Text(application.storageDirectoryPath).textSelection(.enabled).multilineTextAlignment(.trailing)
+                }
                 Button("Move Storage…", action: application.chooseStorageDirectory)
                     .disabled(!application.canMoveStorage)
                 Text("Moves projects, captures, prepared models, exports, settings and request history to an empty folder.")
                     .font(.caption).foregroundStyle(.secondary)
-                if !application.canMoveStorage
+                if application.canMoveStorage
+                { Label("Ready to move", systemImage: "checkmark.circle").foregroundStyle(.secondary) }
+                else if !application.isMovingStorage
                 { Text(EarthStorageMoveError.busy.localizedDescription).font(.caption).foregroundStyle(.secondary) }
                 if !application.storageStatus.isEmpty { Text(application.storageStatus).font(.caption) }
                 if let error = application.storageMoveError { EarthErrorMessage(error) }
@@ -156,26 +208,49 @@ struct EarthSettingsView: View
             Section("Google Maps Tile API")
             {
                 SecureField("API key", text: Binding(get: { viewModel.apiKey }, set: viewModel.setAPIKey))
-                Button("Save Key in Keychain", action: viewModel.saveAPIKey)
+                Button(viewModel.isSavingKey ? "Saving Key…" : "Save Key in Keychain", action: viewModel.saveAPIKey)
                     .disabled(viewModel.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || viewModel.isSavingKey)
                 if !viewModel.credentialStatus.isEmpty { Text(viewModel.credentialStatus).foregroundStyle(.secondary) }
                 if let error = viewModel.credentialError { EarthErrorMessage(error) }
-                Text("For IP-restricted keys, allow this network's public outbound IPv4 and IPv6 addresses. Update them after network or VPN changes; temporary IPv6 addresses can rotate.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Link("Manage API Key Restrictions", destination: URL(string: "https://console.cloud.google.com/apis/credentials")!)
             }
-            Section("Request history")
+            EarthIPRestrictionsView(settings: viewModel)
+            Section("Export Filenames")
+            {
+                let naming = viewModel.naming
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 175), alignment: .leading)], spacing: 8)
+                {
+                    ForEach(EarthExportFilename.Field.allCases, id: \.self)
+                    { field in
+                        Toggle(field.rawValue, isOn: Binding(get: { naming.fields.contains(field) }, set: { enabled in
+                            var next = viewModel.naming
+                            if enabled { next.fields.insert(field) }
+                            else { next.fields.remove(field) }
+                            viewModel.setNaming(next)
+                        }))
+                        .toggleStyle(.checkbox)
+                        .disabled(naming.fields == [field])
+                    }
+                }
+                Picker("Separator", selection: Binding(get: { naming.separator }, set: { value in
+                    var next = viewModel.naming
+                    next.separator = value
+                    viewModel.setNaming(next)
+                }))
+                {
+                    Text("Underscore").tag(EarthExportFilename.Separator.underscore)
+                    Text("Hyphen").tag(EarthExportFilename.Separator.hyphen)
+                    Text("Space").tag(EarthExportFilename.Separator.space)
+                }
+                LabeledContent("Example", value: naming.example).textSelection(.enabled)
+                Text("Applies to future automatic names. Manual names, queued exports and saved files stay unchanged.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("Restore Defaults") { viewModel.setNaming(.init()) }
+                    .disabled(naming == EarthExportFilename())
+            }
+            .disabled(viewModel.settings == nil)
+            Section("Request History")
             {
                 EarthRequestUsageView(viewModel: viewModel.usage, showsDetails: Binding(get: { viewModel.settings?.showsUsageDetails == true }, set: viewModel.setShowsUsageDetails))
-            }
-            if let error = viewModel.settingsError
-            {
-                Section("Settings could not be saved or loaded")
-                {
-                    EarthErrorMessage(error)
-                    if viewModel.settings == nil { Button("Retry", action: viewModel.reloadSettings) }
-                    else { Button("Retry Save", action: viewModel.savePendingSettings) }
-                }
             }
         }
         .formStyle(.grouped)

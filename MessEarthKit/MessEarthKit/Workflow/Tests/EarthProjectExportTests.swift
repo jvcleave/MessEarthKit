@@ -473,6 +473,11 @@ private enum ExportDeletionCase: CaseIterable, Sendable { case available, missin
     #expect(viewModel.errorMessage == nil)
     let item = try #require(viewModel.history.first)
     #expect(item.record.fileName.hasSuffix("." + format.fileExtension) && item.exportedOptions == options)
+    let rename = EarthExportRenameViewModel(record: item.record, automaticName: { "New." + format.fileExtension })
+    #expect(rename.name + "." + format.fileExtension == item.record.fileName)
+    rename.useAutomaticName()
+    while rename.isResolving { await Task.yield() }
+    #expect(rename.name == "New")
     #expect((item.glbOptimization != nil) == (format == .optimizedGLB))
     #expect((item.usdzMetadata?.optimization != nil) == (format == .optimizedUSDZ))
     let original = try await files.exportFileURL(projectID: project.id, record: item.record)

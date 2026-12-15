@@ -15,7 +15,7 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
-		EA4700010000000000000010 /* Exceptions for "MessEarthKit" folder in "MessEarthKit" target */ = {
+		EA4700010000000000000010 /* Exceptions for "MessEarthKit" folder in "MessEarthKitExample" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Storage/Tests/EarthAppFilesTests.swift,
@@ -29,8 +29,9 @@
 				Workflow/Tests/EarthProjectCaptureTests.swift,
 				Workflow/Tests/EarthProjectExportTests.swift,
 				Workflow/Tests/EarthRegionPreviewTests.swift,
+				Workflow/Tests/EarthWorkspaceSelectionTests.swift,
 			);
-			target = 0322DC0D30918E2700993292 /* MessEarthKit */;
+			target = 0322DC0D30918E2700993292 /* MessEarthKitExample */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -38,7 +39,7 @@
 		0322DC1030918E2700993292 /* MessEarthKit */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
-				EA4700010000000000000010 /* Exceptions for "MessEarthKit" folder in "MessEarthKit" target */,
+				EA4700010000000000000010 /* Exceptions for "MessEarthKit" folder in "MessEarthKitExample" target */,
 			);
 			path = MessEarthKit;
 			sourceTree = "<group>";
@@ -48,9 +49,11 @@
 /* Begin PBXFrameworksBuildPhase section */
 		0322DC0B30918E2700993292 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
 			files = (
 				EA4700010000000000000001 /* MessEarthKit in Frameworks */,
 			);
+			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXFrameworksBuildPhase section */
 
@@ -74,9 +77,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		0322DC0D30918E2700993292 /* MessEarthKit */ = {
+		0322DC0D30918E2700993292 /* MessEarthKitExample */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 0322DC1930918E2800993292 /* Build configuration list for PBXNativeTarget "MessEarthKit" */;
+			buildConfigurationList = 0322DC1930918E2800993292 /* Build configuration list for PBXNativeTarget "MessEarthKitExample" */;
 			buildPhases = (
 				0322DC0A30918E2700993292 /* Sources */,
 				0322DC0B30918E2700993292 /* Frameworks */,
@@ -84,10 +87,12 @@
 			);
 			buildRules = (
 			);
+			dependencies = (
+			);
 			fileSystemSynchronizedGroups = (
 				0322DC1030918E2700993292 /* MessEarthKit */,
 			);
-			name = MessEarthKit;
+			name = MessEarthKitExample;
 			packageProductDependencies = (
 				EA4700010000000000000003 /* MessEarthKit */,
 			);
@@ -127,7 +132,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				0322DC0D30918E2700993292 /* MessEarthKit */,
+				0322DC0D30918E2700993292 /* MessEarthKitExample */,
 			);
 		};
 /* End PBXProject section */
@@ -135,21 +140,25 @@
 /* Begin PBXResourcesBuildPhase section */
 		0322DC0C30918E2700993292 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
 			files = (
 			);
+			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		0322DC0A30918E2700993292 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
 			files = (
 			);
+			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
-		0322DC1730918E2800993292 /* Debug configuration for PBXProject "MessEarthKit" */ = {
+		0322DC1730918E2800993292 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -215,7 +224,7 @@
 			};
 			name = Debug;
 		};
-		0322DC1830918E2800993292 /* Release configuration for PBXProject "MessEarthKit" */ = {
+		0322DC1830918E2800993292 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -273,7 +282,7 @@
 			};
 			name = Release;
 		};
-		0322DC1A30918E2800993292 /* Debug configuration for PBXNativeTarget "MessEarthKit" */ = {
+		0322DC1A30918E2800993292 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -296,7 +305,7 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.jvclabs.MessEarthKit;
 				PRODUCT_MODULE_NAME = MessEarthKitExample;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = MessEarthKit;
 				REGISTER_APP_GROUPS = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -306,7 +315,7 @@
 			};
 			name = Debug;
 		};
-		0322DC1B30918E2800993292 /* Release configuration for PBXNativeTarget "MessEarthKit" */ = {
+		0322DC1B30918E2800993292 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -329,7 +338,7 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.jvclabs.MessEarthKit;
 				PRODUCT_MODULE_NAME = MessEarthKitExample;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = MessEarthKit;
 				REGISTER_APP_GROUPS = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -345,17 +354,19 @@
 		0322DC0930918E2600993292 /* Build configuration list for PBXProject "MessEarthKit" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				0322DC1730918E2800993292 /* Debug configuration for PBXProject "MessEarthKit" */,
-				0322DC1830918E2800993292 /* Release configuration for PBXProject "MessEarthKit" */,
+				0322DC1730918E2800993292 /* Debug */,
+				0322DC1830918E2800993292 /* Release */,
 			);
+			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		0322DC1930918E2800993292 /* Build configuration list for PBXNativeTarget "MessEarthKit" */ = {
+		0322DC1930918E2800993292 /* Build configuration list for PBXNativeTarget "MessEarthKitExample" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				0322DC1A30918E2800993292 /* Debug configuration for PBXNativeTarget "MessEarthKit" */,
-				0322DC1B30918E2800993292 /* Release configuration for PBXNativeTarget "MessEarthKit" */,
+				0322DC1A30918E2800993292 /* Debug */,
+				0322DC1B30918E2800993292 /* Release */,
 			);
+			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
@@ -376,5 +387,4 @@
 /* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 0322DC0630918E2600993292 /* Project object */;
-	validationLevel = 1;
 }

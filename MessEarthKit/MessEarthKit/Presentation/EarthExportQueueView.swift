@@ -11,13 +11,13 @@ struct EarthExportQueueView: View
         {
             HStack
             {
-                Button("START (\(queue.selectedPendingCount))", action: library.startExportQueue)
+                Button("Start Checked (\(queue.selectedPendingCount))", action: library.startExportQueue)
                     .buttonStyle(.borderedProminent)
                     .disabled(!queue.canStart || !library.canRunExportQueue)
-                Button("CANCEL", action: queue.cancel)
+                Button(queue.isCollecting ? "Cancel Collection" : "Stop Queue", action: queue.cancel)
                     .disabled((!queue.isRunning && !queue.isCollecting) || queue.isCancelling)
                 Spacer()
-                Button("COLLECT (\(queue.selectedCompleteCount))…", action: library.chooseExportCollectionFolder)
+                Button("Collect Checked (\(queue.selectedCompleteCount))…", action: library.chooseExportCollectionFolder)
                     .disabled(!queue.canCollect || !library.canRunExportQueue)
             }
             HStack
@@ -30,7 +30,17 @@ struct EarthExportQueueView: View
                 Text("\(queue.pendingCount) pending").foregroundStyle(.secondary)
             }
             .disabled(!queue.canEdit)
-            if queue.isLoading || queue.isSaving { ProgressView().controlSize(.small) }
+            if queue.selectedCompleteCount > 0
+            {
+                HStack
+                {
+                    Text("\(queue.selectedCompleteCount) completed and checked")
+                    EarthShareControls(items: queue.entries.filter(\.isIncluded).compactMap(EarthShareItem.init(entry:)))
+                }
+                .disabled(!queue.canCollect || !library.canRunExportQueue)
+            }
+            if queue.isLoading || queue.isSaving
+            { ProgressView(queue.isLoading ? "Loading queue…" : "Saving queue…").controlSize(.small) }
             if let error = queue.loadError
             {
                 EarthErrorMessage(error)
@@ -42,9 +52,16 @@ struct EarthExportQueueView: View
                 Button("Retry Save", action: queue.retrySave).disabled(!queue.canEdit)
             }
             if let error = queue.operationError { EarthErrorMessage(error) }
-            List(queue.entries)
-            { entry in row(entry) }
-            .listStyle(.inset)
+            if queue.entries.isEmpty, !queue.isLoading, queue.loadError == nil
+            {
+                ContentUnavailableView("No Queued Exports", systemImage: "tray", description: Text("Select a downloaded variant and choose Add to Queue."))
+            }
+            else
+            {
+                List(queue.entries)
+                { entry in row(entry) }
+                .listStyle(.inset)
+            }
             if !queue.status.isEmpty { Text(queue.status).font(.subheadline) }
             if queue.lastCollectionURL != nil
             { Button("Show Collected Exports in Finder", action: queue.revealCollection) }
@@ -56,6 +73,8 @@ struct EarthExportQueueView: View
     private func row(_ entry: EarthExportQueueEntry) -> some View
     {
         let active = queue.activeID == entry.id
+        let source = library.queueSourceTitle(entry.request)
+        let submitted = [entry.request.projectTitle, entry.request.locationTitle, entry.request.detail.title].joined(separator: " · ")
         return HStack(alignment: .top, spacing: 12)
         {
             Toggle("Include \(entry.request.locationTitle), \(entry.request.detail.title)", isOn: Binding(
@@ -67,9 +86,12 @@ struct EarthExportQueueView: View
             .disabled(!queue.canEdit || active)
             VStack(alignment: .leading, spacing: 5)
             {
-                Text(entry.request.locationTitle).font(.headline)
-                Text("\(entry.request.projectTitle) - \(entry.request.detail.title) - \(entry.request.format.rawValue)")
-                    .font(.subheadline)
+                Text(source ?? submitted).font(.headline)
+                if let source, source != submitted
+                { Text("Submitted as " + submitted).font(.caption).foregroundStyle(.secondary) }
+                Text(entry.request.format.rawValue).font(.subheadline)
+                if let name = entry.request.submittedName, entry.result == nil
+                { Text(name).textSelection(.enabled) }
                 Text(entry.request.settingsSummary).font(.caption).foregroundStyle(.secondary)
                 if let result = entry.result { Text(result.fileName).font(.caption).textSelection(.enabled) }
                 if active
@@ -80,6 +102,9 @@ struct EarthExportQueueView: View
             Spacer()
             VStack(alignment: .trailing, spacing: 8)
             {
+                Button("Show Source") { library.showQueueSource(entry.request) }
+                    .disabled(source == nil || library.project(id: entry.request.projectID)?.canChangeWorkspaceSelection != true)
+                if source == nil { Text("Source unavailable").font(.caption).foregroundStyle(.secondary) }
                 HStack
                 {
                     Button("Move up", systemImage: "arrow.up") { queue.move(entry.id, by: -1) }

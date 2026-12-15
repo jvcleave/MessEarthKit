@@ -25,11 +25,13 @@ struct EarthProjectMapView: View
     @FocusState private var mapIsFocused: Bool
     @Namespace private var mapCoordinateSpace
 
-    private var canEdit: Bool { library.canEditMap(project.id) && project.editingLocation?.isFrozen == false }
-    private var geometry: EarthMapAreaGeometry? { project.displayedLocationArea.flatMap { try? EarthMapAreaGeometry(area: $0) } }
+    private var location: EarthLocationRecord? { project.selectedEditor ?? project.browsedLocation }
+    private var area: EarthLocationArea? { project.selectedEditor == nil ? location?.area : project.displayedLocationArea }
+    private var canEdit: Bool { project.selectedEditor?.isFrozen == false && library.canEditMap(project.id) }
+    private var geometry: EarthMapAreaGeometry? { area.flatMap { try? EarthMapAreaGeometry(area: $0) } }
     private var footprint: EarthProjectMapFootprint?
     {
-        guard let area = project.displayedLocationArea, let request = try? area.request(detail: .standard) else { return nil }
+        guard let area, let request = try? area.request(detail: .standard) else { return nil }
         return EarthProjectMapFootprint(request: request)
     }
 
@@ -37,55 +39,25 @@ struct EarthProjectMapView: View
     {
         VStack(alignment: .leading, spacing: 0)
         {
-            VStack(alignment: .leading, spacing: 8)
-            {
-                Text(project.editingLocation?.displayTitle ?? "Location map").font(.headline)
-                if let location = project.editingLocation, let area = project.displayedLocationArea
-                {
-                    Text("\(area.widthMeters) × \(area.heightMeters) m · \(location.isFrozen ? "Frozen area" : "Editable area")")
-                        .lineLimit(1)
-                    Text("Requested footprint. Downloaded edge tiles may extend beyond it.").font(.caption).foregroundStyle(.secondary)
-                    if location.isFrozen
-                    { Text("Use Adjust Area on an incomplete variant, or Duplicate to capture another area.").font(.caption).foregroundStyle(.secondary) }
-                }
-                else
-                { Text("Search an address or browse the map, then choose Add Location.").font(.callout).foregroundStyle(.secondary) }
-                HStack
-                {
-                    Button("Draw Area")
-                    {
-                        project.cancelMapAreaEdit()
-                        isDrawing = true
-                        areaIsSelected = true
-                        mapIsFocused = true
-                    }
-                    .tint(isDrawing ? .accentColor : .secondary)
-                    .disabled(!canEdit || dragIsActive || project.mapEdit.isEditing)
-                    if areaIsSelected || isDrawing
-                    {
-                        Spacer()
-                        Button("Done", action: finishEditing)
-                            .buttonStyle(.borderedProminent)
-                            .disabled(dragIsActive || project.mapEdit.isEditing)
-                    }
-                }.buttonStyle(.bordered)
-                Text(mapHelp)
-                    .font(.caption).foregroundStyle(.secondary)
-                if let error = project.mapEdit.errorMessage ?? project.mapInputError ??
-                    (footprint?.corners.isEmpty == true ? "This footprint exceeds the map's editing range. Its numeric dimensions are retained." : nil)
-                { EarthErrorMessage(error, color: .orange).font(.callout) }
-                else { Text("").frame(height: 36) }
-            }.padding(16)
+            EarthAddressField(project: project, library: library)
+                .disabled(project.isBusy || !library.canStartWork)
+                .padding()
+            if project.selectedEditor != nil { editorHeader }
             mapCanvas
                 .focusable().focused($mapIsFocused).focusEffectDisabled()
         }
+        .focusedSceneValue(\.earthFrameLocation, location == nil ? nil : EarthMenuAction(perform: frameLocation))
         .onChange(of: project.mapFocus, initial: true)
-        {
-            resetAreaSelection()
-            if let focus = project.mapFocus,
-               let request = try? EarthDownloadRequest(center: focus.center, widthMeters: focus.width, depthMeters: focus.height)
-            { camera = .region(EarthProjectMapFootprint(request: request).cameraRegion) }
+        { previous, current in
+            if previous == current, let saved = project.workspace.camera
+            {
+                camera = .camera(MapCamera(centerCoordinate: .init(latitude: saved.latitude, longitude: saved.longitude), distance: saved.distance))
+                return
+            }
+            if previous == current, location != nil { frameLocation(); return }
+            applyFocus(current)
         }
+        .onChange(of: location?.id) { frameLocation() }
         .onChange(of: project.editingLocationID) { resetAreaSelection() }
         .onChange(of: canEdit) { resetAreaSelection() }
         .onChange(of: dragIsActive)
@@ -96,11 +68,73 @@ struct EarthProjectMapView: View
         .onDisappear(perform: project.cancelMapAreaEdit)
     }
 
+    private func applyFocus(_ focus: EarthProjectMapFocus?)
+    {
+        resetAreaSelection()
+        if let focus, let request = try? EarthDownloadRequest(center: focus.center, widthMeters: focus.width, depthMeters: focus.height)
+        { camera = .region(EarthProjectMapFootprint(request: request).cameraRegion) }
+    }
+
+    private func frameLocation()
+    {
+        if let footprint { camera = .region(footprint.cameraRegion) }
+        else if let center = area?.center
+        { camera = .region(MKCoordinateRegion(center: .init(latitude: center.latitude, longitude: center.longitude), latitudinalMeters: 1000, longitudinalMeters: 1000)) }
+    }
+
+    private var editorHeader: some View
+    {
+        VStack(alignment: .leading, spacing: 8)
+        {
+            if let location, let area
+            {
+                Text("\(area.widthMeters) × \(area.heightMeters) m · \(location.isFrozen ? "Frozen area" : "Editable area")")
+                    .lineLimit(1)
+                Text("Requested footprint. Downloaded edge tiles may extend beyond it.").font(.caption).foregroundStyle(.secondary)
+                if location.isFrozen
+                { Text("Use Adjust Area on an incomplete variant, or Duplicate to capture another area.").font(.caption).foregroundStyle(.secondary) }
+            }
+            if location?.isFrozen == false
+            {
+                drawControls
+            }
+            if let error = project.mapEdit.errorMessage ?? project.mapInputError ??
+                (footprint?.corners.isEmpty == true ? "This footprint exceeds the map’s editing range. Its numeric dimensions are retained." : nil)
+            { EarthErrorMessage(error, color: .orange).font(.callout) }
+        }.padding(.horizontal).padding(.bottom)
+    }
+
+    @ViewBuilder
+    private var drawControls: some View
+    {
+        HStack
+        {
+            Button("Draw Area")
+            {
+                project.cancelMapAreaEdit()
+                isDrawing = true
+                areaIsSelected = true
+                mapIsFocused = true
+            }
+            .tint(isDrawing ? .accentColor : .secondary)
+            .disabled(!canEdit || dragIsActive || project.mapEdit.isEditing)
+            if areaIsSelected || isDrawing
+            {
+                Spacer()
+                Button("Done", action: finishEditing)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(dragIsActive || project.mapEdit.isEditing)
+            }
+        }.buttonStyle(.bordered)
+        Text(mapHelp)
+            .font(.caption).foregroundStyle(.secondary)
+    }
+
     private var mapHelp: String
     {
         if !canEdit { return "Pan and zoom to browse." }
-        if isDrawing { return "Drag between two corners to replace this draft's rectangle. Changes save on release. Choose Done to finish." }
-        if areaIsSelected { return "Drag the box to move it, or its handles to resize. Pan and zoom outside the box. Changes save on release. Choose Done to finish." }
+        if isDrawing { return "Drag between two corners to replace this draft's rectangle. Save the area in the inspector. Choose Done to finish." }
+        if areaIsSelected { return "Drag the box to move it, or its handles to resize. Pan and zoom outside the box. Save the area in the inspector. Choose Done to finish." }
         return "Drag the box to move it, or click it to show resize handles. Pan and zoom outside the box."
     }
 
@@ -114,7 +148,7 @@ struct EarthProjectMapView: View
                 {
                     Map(position: $camera, interactionModes: isDrawing || project.mapEdit.isEditing ? [] : [.pan, .zoom])
                     {
-                        if let location = project.editingLocation, let footprint
+                        if let location, let footprint
                         {
                             if !canEdit { Marker(location.displayTitle, coordinate: footprint.center) }
                             if !footprint.corners.isEmpty
@@ -122,7 +156,21 @@ struct EarthProjectMapView: View
                         }
                     }
                     .mapStyle(.standard(elevation: .flat))
-                    .mapControls { MapCompass(); MapScaleView() }
+                    .mapControls { MapCompass(); MapScaleView(); MapZoomStepper() }
+                    .overlay(alignment: .topLeading)
+                    {
+                        if location != nil
+                        {
+                            Button("Frame Location", systemImage: "scope", action: frameLocation)
+                                .padding()
+                        }
+                    }
+                    .onMapCameraChange(frequency: .onEnd)
+                    { context in
+                        let center = context.camera.centerCoordinate
+                        guard !project.hasAreaDraft else { return }
+                        project.workspace.updateCamera(.init(latitude: center.latitude, longitude: center.longitude, distance: context.camera.distance))
+                    }
                     .onMapCameraChange(frequency: .continuous)
                     { context in
                         refreshScreenArea(proxy: proxy)
@@ -151,7 +199,7 @@ struct EarthProjectMapView: View
                 .coordinateSpace(name: mapCoordinateSpace)
                 .clipped()
                 .onChange(of: bounds.size) { refreshScreenArea(proxy: proxy) }
-                .onChange(of: project.displayedLocationArea, initial: true) { refreshScreenArea(proxy: proxy) }
+                .onChange(of: area, initial: true) { refreshScreenArea(proxy: proxy) }
             }
         }
     }

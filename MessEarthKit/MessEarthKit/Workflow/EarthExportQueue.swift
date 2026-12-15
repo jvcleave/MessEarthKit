@@ -47,8 +47,8 @@ final class EarthExportQueue
     var pendingCount: Int { entries.filter { $0.phase == .pending }.count }
     var buttonTitle: String
     {
-        if isRunning || isCollecting { return "QUEUE MANAGER - " + status }
-        return entries.isEmpty ? "QUEUE MANAGER" : "QUEUE MANAGER (\(entries.count))"
+        if isRunning || isCollecting { return "Queue Manager · " + status }
+        return pendingCount == 0 ? "Queue Manager" : "Queue Manager (\(pendingCount))"
     }
 
     func reload()

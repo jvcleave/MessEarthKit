@@ -5,122 +5,184 @@ struct EarthProjectPreviewView: View
 {
     let project: EarthProjectViewModel
     let library: EarthProjectLibraryViewModel
+    @SceneStorage("preview.inspectorWidth") private var inspectorWidth = 290.0
+    @State private var showsInspector = true
+    private var preview: EarthRegionPreviewViewModel { project.preview }
+    private var canReload: Bool { library.canStartWork && !project.isBusy && preview.memoryBudgetError == nil }
 
     var body: some View
     {
         VStack(spacing: 0)
         {
-            if let collection = project.prepared, collection.modelCount > 1
-            {
-                HStack
-                {
-                    Picker("Preview", selection: Binding(
-                        get: { project.preview.selectedPartOffset != nil },
-                        set: { parts in
-                            if parts { project.preview.showPart(collection, offset: 0) }
-                            else { project.preview.showEntireRegion(collection) }
-                        }
-                    ))
-                    {
-                        Text("Entire Region").tag(false)
-                        Text("Model Parts").tag(true)
-                    }.pickerStyle(.segmented).frame(maxWidth: 320)
-                    if let offset = project.preview.selectedPartOffset
-                    {
-                        Button("Previous", systemImage: "chevron.left") { project.preview.showPart(collection, offset: offset - 1) }
-                            .disabled(offset == 0)
-                        Text("Part \(offset + 1) of \(collection.modelCount)").monospacedDigit()
-                        Button("Next", systemImage: "chevron.right") { project.preview.showPart(collection, offset: offset + 1) }
-                            .disabled(offset + 1 >= collection.modelCount)
-                    }
-                    Spacer()
-                    if let captureID = project.selectedCaptureID
-                    { Button("Reveal Models") { project.revealCapture(captureID, preparedModels: true) } }
-                }
-                .disabled(!library.canStartWork || project.isBusy)
-                .padding(16)
-            }
-            if let collection = project.prepared
-            {
-                displayControls(collection)
-                memoryControls(collection)
-            }
             if project.phase != .idle
             {
                 HStack
                 {
                     ProgressView(project.progressText).controlSize(.small)
-                    Spacer()
                     Button("Cancel", action: project.pause)
-                }.padding(16)
+                }.padding()
             }
-            if let error = project.jobError
+            if let error = project.jobError { EarthErrorMessage(error).padding() }
+            if !showsInspector, let error = preview.memoryBudgetError
             {
-                EarthErrorMessage(error).padding()
+                HStack
+                {
+                    EarthErrorMessage(error)
+                    Button("Show Memory Settings") { showsInspector = true }
+                }.padding()
             }
-            if project.phase == .idle, !project.preview.isLoading, !project.preview.hasPreview
+            if project.phase == .idle, !preview.isLoading, !preview.hasPreview
             {
-                Button("Refresh Preview") { library.refreshProject(project.id) }.disabled(!library.canStartWork)
+                HStack
+                {
+                    Button("Refresh Preview") { library.refreshProject(project.id) }.disabled(!library.canStartWork)
+                    if !showsInspector { Button("Show Memory Settings") { showsInspector = true } }
+                }.padding()
             }
-            if project.preview.isLoading { Button("Cancel Preview", action: project.pause) }
-            if project.prepared != nil || project.preview.isLoading
-            { EarthRegionPreviewView(viewModel: project.preview) }
+            if preview.memoryReport != nil, let collection = project.prepared
+            {
+                VStack(alignment: .leading)
+                {
+                    Text("Downloaded and prepared files are safe. Preview limits do not change export quality.")
+                    HStack
+                    {
+                        if preview.canSkipTextures
+                        {
+                            Button("Try Wireframe") { preview.setDisplayMode(.wireframe, collection: collection) }
+                            Button("Try Solid") { preview.setDisplayMode(.solid, collection: collection) }
+                        }
+                        if collection.modelCount > 1, preview.selectedPartOffset == nil
+                        { Button("View Model Parts") { preview.showPart(collection, offset: 0) } }
+                    }.disabled(!canReload)
+                }.padding(.horizontal)
+            }
+            if preview.isLoading { Button("Cancel Preview", action: project.pause) }
+            if project.prepared != nil || preview.isLoading
+            { EarthRegionPreviewView(viewModel: preview) }
             else
             {
                 ContentUnavailableView(project.phase == .preparing ? "Preparing Downloaded Models" : "Preview Unavailable", systemImage: "globe.americas")
             }
         }
-    }
-
-    private func displayControls(_ collection: EarthPreparedCollection) -> some View
-    {
-        HStack(spacing: 16)
+        .toolbar
         {
-            Picker("Display", selection: Binding(
-                get: { project.preview.displayMode },
-                set: { project.preview.setDisplayMode($0, collection: collection) }
-            ))
+            if let collection = project.prepared
             {
-                ForEach(EarthPreviewDisplayMode.allCases) { mode in Text(mode.rawValue).tag(mode) }
-            }.pickerStyle(.menu).frame(maxWidth: 360)
-            Text("Changing display reloads the preview. Solid and Wireframe skip textures; geometry memory limits still apply.")
-                .font(.caption).foregroundStyle(.secondary)
-            Spacer()
-        }
-        .disabled(!library.canStartWork || project.isBusy || project.preview.memoryBudgetError != nil)
-        .padding(.horizontal, 16).padding(.vertical, 8)
-    }
-
-    private func memoryControls(_ collection: EarthPreparedCollection) -> some View
-    {
-        VStack(alignment: .leading, spacing: 6)
-        {
-            HStack
-            {
-                Toggle("Automatic preview memory", isOn: Binding(
-                    get: { project.preview.usesAutomaticMemoryBudget },
-                    set: project.preview.setUsesAutomaticMemoryBudget
-                )).toggleStyle(.switch)
-                if !project.preview.usesAutomaticMemoryBudget
+                if collection.modelCount > 1
                 {
-                    Text("Budget (GiB)")
-                    TextField("Budget (GiB)", text: Binding(
-                        get: { project.preview.customMemoryBudgetGiB },
-                        set: project.preview.setCustomMemoryBudgetGiB
-                    ))
-                    .textFieldStyle(.roundedBorder).frame(width: 80)
-                    .onSubmit { project.preview.reload(collection) }
+                    ToolbarItem
+                    {
+                        Picker("Preview", selection: Binding(
+                            get: { preview.selectedPartOffset != nil },
+                            set: { parts in
+                                if parts { preview.showPart(collection, offset: 0) }
+                                else { preview.showEntireRegion(collection) }
+                            }
+                        ))
+                        {
+                            Text("Entire Region").tag(false)
+                            Text("Model Parts").tag(true)
+                        }
+                        .disabled(!canReload)
+                    }
+                    if let offset = preview.selectedPartOffset
+                    {
+                        ToolbarItemGroup
+                        {
+                            Button("Previous", systemImage: "chevron.left") { preview.showPart(collection, offset: offset - 1) }
+                                .disabled(!canReload || offset == 0)
+                            Text("Part \(offset + 1) of \(collection.modelCount)").monospacedDigit()
+                            Button("Next", systemImage: "chevron.right") { preview.showPart(collection, offset: offset + 1) }
+                                .disabled(!canReload || offset + 1 >= collection.modelCount)
+                        }
+                    }
                 }
-                Button("Reload Preview") { project.preview.reload(collection) }
-                    .disabled(project.preview.memoryBudgetError != nil)
-                Spacer()
+                ToolbarItem
+                {
+                    ViewThatFits(in: .horizontal)
+                    {
+                        modes(collection).pickerStyle(.segmented).fixedSize()
+                        modes(collection).pickerStyle(.menu)
+                    }
+                    .disabled(!canReload)
+                }
             }
-            Text("Automatic scales the budget to this Mac. Changes apply on reload and reset to Automatic when the app restarts.")
-                .font(.caption).foregroundStyle(.secondary)
-            if let error = project.preview.memoryBudgetError
-            { EarthErrorMessage(error).font(.caption) }
+            ToolbarItem
+            {
+                Button("Preview Inspector", systemImage: "sidebar.right") { showsInspector.toggle() }
+            }
         }
-        .disabled(!library.canStartWork || project.isBusy)
-        .padding(.horizontal, 16).padding(.vertical, 8)
+        .focusedSceneValue(\.earthInspector, $showsInspector)
+        .focusedSceneValue(\.earthResetCamera, preview.hasPreview ? EarthMenuAction(perform: preview.resetCamera) : nil)
+        .inspector(isPresented: $showsInspector)
+        {
+            Form
+            {
+                if let location = project.browsedLocation, let variant = project.selectedCapture
+                {
+                    Section(location.displayTitle)
+                    {
+                        Text(location.variantLabel(variant))
+                        if !preview.summary.isEmpty { Text(preview.summary) }
+                        Button("Reveal Models") { project.revealCapture(variant.id, preparedModels: true) }
+                            .disabled(!library.canStartWork || project.isBusy || variant.preparation == nil)
+                    }
+                }
+                if let collection = project.prepared
+                {
+                    Section("Preview Memory")
+                    {
+                        if let budget = preview.appliedBudget { LabeledContent("Applied", value: budget) }
+                        Toggle("Automatic", isOn: Binding(get: { preview.usesAutomaticMemoryBudget }, set: preview.setUsesAutomaticMemoryBudget))
+                        if !preview.usesAutomaticMemoryBudget
+                        {
+                            TextField("Budget (GiB)", text: Binding(get: { preview.customMemoryBudgetGiB }, set: preview.setCustomMemoryBudgetGiB))
+                                .onSubmit { if canReload { preview.reload(collection) } }
+                        }
+                        if let error = preview.memoryBudgetError { EarthErrorMessage(error) }
+                        Button("Reload Preview") { preview.reload(collection) }.disabled(!canReload)
+                        Text("Changes apply on the next load. Changing display or part reloads the scene and resets the camera.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .disabled(!library.canStartWork || project.isBusy)
+                    if let report = preview.memoryReport
+                    {
+                        Section("Failed Load")
+                        {
+                            LabeledContent("Applied budget", value: report.bytes(report.budget.limitBytes))
+                            LabeledContent("Existing allocations", value: report.bytes(report.budget.existingBytes))
+                            LabeledContent("Viewport reserve", value: report.bytes(report.budget.viewportReserveBytes))
+                            LabeledContent("Upload headroom", value: report.bytes(report.headroom))
+                        }
+                        Section(report.estimateLabel)
+                        {
+                            LabeledContent("Geometry", value: report.bytes(report.estimate?.geometryBytes))
+                            LabeledContent("Textures", value: report.bytes(report.estimate?.textureBytes))
+                        }
+                        Section("Measured Allocations")
+                        {
+                            LabeledContent("Scene uploaded", value: report.bytes(report.measuredUpload))
+                            LabeledContent("App GPU total", value: report.bytes(report.measuredDevice))
+                        }
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .inspectorColumnWidth(min: 250, ideal: inspectorWidth, max: 420)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                if (250...420).contains(width), NSApp.currentEvent?.type == .leftMouseDragged,
+                   NSApp.keyWindow?.inLiveResize != true { inspectorWidth = width.rounded() }
+            }
+        }
+    }
+
+    private func modes(_ collection: EarthPreparedCollection) -> some View
+    {
+        Picker("Display", selection: Binding(get: { preview.displayMode }, set: { preview.setDisplayMode($0, collection: collection) }))
+        {
+            Text("Textured").tag(EarthPreviewDisplayMode.textured)
+            Text("Solid").tag(EarthPreviewDisplayMode.solid)
+            Text("Wireframe").tag(EarthPreviewDisplayMode.wireframe)
+        }
     }
 }
