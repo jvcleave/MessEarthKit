@@ -1,18 +1,12 @@
 # MessEarthKit technical reference
 
-SDK examples, file contracts, supported formats and local verification. Start with
-the [app guide](../README.md) for setup, capture, preview and export, or its
-[SwiftPM section](../README.md#swiftpm) for package installation.
-Commands and source paths below assume the repository root.
+Start with [SwiftPM installation](../README.md#swiftpm). Commands and source
+paths below assume the repository root.
 
 - [Package use](#package-use)
 - [Capture and output contracts](#capture-and-output-contracts)
 - [Current supported subset and limits](#current-supported-subset)
 - [SDK offline estimates](#sdk-offline-estimates)
-- [Example app storage and lifecycle](#example-app-storage-and-lifecycle)
-- [Local request counter](#local-request-counter)
-- [Credentials](#credentials)
-- [Troubleshooting](../README.md#troubleshooting)
 - [Verify locally](#verify-locally)
 
 ## Package use
@@ -153,9 +147,8 @@ library-owned names in consuming applications.
 ### Export an offline region package
 
 This SDK API writes a `.messearth` package or a set of spatial
-areas from a ready prepared collection. The macOS example exports the
-[v3 city profile](#export-a-complete-city-from-one-capture). The other
-profiles are available through the SDK. The app has no offline package viewer.
+areas from a ready prepared collection. For multi-level geographic delivery,
+see [v3 and v4 city profiles](#export-a-complete-city-from-one-capture).
 
 Each exported package includes a [thumbnail and metadata](https://github.com/jvcleave/MessEarthAssetKit/blob/1.1.0/docs/FORMAT.md#optional-preview).
 The exporter draws the verified overview pages in sequence into a 512 × 320
@@ -331,16 +324,6 @@ base alone. This is a resident experiment. Consumers should inspect
 transitions for differences in surface shape and source tile coverage.
 
 ### Export a complete city from one capture
-
-In the macOS example, expand **Export & Saved Files → City Package**
-for a downloaded variant. **Export City Package…** prepares missing models
-offline and writes a new package in the selected folder. Finder displays it
-as one item when the example app is registered. Use **Show Package Contents**
-to inspect the files inside. The inspector and
-Activity show progress and offer cancellation. The package name has its own
-per-variant override and a fixed `.messearth` extension. The last successful package name appears only for that variant during the session. **Use Auto Name** uses the configured filename fields except
-channel tags and the optimization marker. GLB and USDZ options have no effect
-on the package. Folder exports stay outside the queue and model history.
 
 Use a complete, ready prepared collection with opaque unlit surfaces. Supply
 a new directory outside the source. The SDK stages the export, reads back
@@ -580,7 +563,7 @@ native loading and within Swift loops.
 
 `EarthCaptureSession` combines acquisition and decoding under explicit aggregate
 budgets. These older APIs remain available for clients choosing immutable byte
-collections; the example app uses durable acquisition and file-backed preparation.
+collections. For large captures, use durable acquisition and file-backed preparation.
 
 ```swift
 let center = try EarthGeographicOrigin(latitude: 39.1026327, longitude: -84.515172)
@@ -794,11 +777,10 @@ exceeds the consumer's limits.
 
 ### Destination safety and retention
 
-The example app also writes an optional `.glb.info.json` containing a model
+The SDK can write an optional `.glb.info.json` containing a model
 summary matched by GLB size/SHA-256, geographic origin, saved capture identity
-(name, full-precision centre, dimensions and detail) and an embedded PNG. SDK
-callers opt in with `EarthGLBExporter.exportWithInfo`; the existing `export`
-method remains GLB-only.
+(name, full-precision centre, dimensions and detail) and an optional PNG.
+Use `EarthGLBExporter.exportWithInfo` for the pair or `export` for just the GLB.
 See [the companion contract](GLB_INFO.md) for fields, resource limits and consumer
 behavior. Companion failures retain the published GLB and report a warning.
 
@@ -927,8 +909,7 @@ Offline import/preparation supports:
 
 Local import reads hierarchy leaf content. Remote acquisition intersects the
 footprint and descends until the geometric-error target is met; unavailable
-detail fails explicitly. The example preview honors unlit color; lit materials
-use simple directional lighting rather than a full PBR environment.
+detail fails explicitly. The host renderer controls lighting for lit materials.
 
 Hosts can decode an `EarthTexture` with
 `decodedRGBA8(maximumDecodedBytes:)` on their worker. It returns top-left,
@@ -996,8 +977,7 @@ for format definitions.
 Retain `await session.lastObservation` after capture/inspection and pass observations
 to `EarthCaptureOfflineEstimate(request:observations:)`. It performs no I/O or
 network requests. Nearby measurements at matching detail provide broad area-based
-headroom, not a confidence interval or guaranteed workload/memory bound. The
-example app does not retain a separate calibration history or inspection/recovery UI.
+headroom. Actual workload and memory requirements vary.
 
 `requestObserver:` on acquisition/session APIs delivers typed `EarthRequestEvent`
 starts/finishes for actual transport attempts after cache/budget checks.
@@ -1007,341 +987,15 @@ before moving its storage; a later operation lazily opens a connection again.
 The host supplies the authorized location,
 presentation and refresh/retention policy; the store does not query Google.
 
-## Example app storage and lifecycle
-
-The injected `EarthAppFiles` owner centralizes managed roots, small atomic
-metadata operations and external authorization lifetimes. SDK workers retain
-bounded streaming, hashing, SQLite and artifact publication. See the
-[app storage reference](APP_STORAGE.md).
-
-Managed locations are relative to the configured root, initially
-`~/Documents/MessEarthKit/`. **Settings → Storage → Move Storage…** moves the
-existing library to an empty folder and persists its authorization for later
-launches. [Storage relocation](APP_STORAGE.md#moving-storage) describes idle-work
-admission, verification, cancellation and retained-copy handling.
-
-| Content | Location |
-| --- | --- |
-| Raw source archive | `projects/<project UUID>/sources/<capture UUID>/` |
-| Prepared job | `projects/<project UUID>/prepared/<preparation UUID>/` |
-| GLB/USDZ export | `projects/<project UUID>/output/<export UUID>/` |
-| Global export queue | `exportQueue.json` |
-| Local request history | `stats/RequestUsage.sqlite` |
-
-**Show Source Files** reveals a recorded archive. The user controls retention.
-Reopening verifies the frozen request and source payload identity before exposing
-prepared results. Missing/corrupt references fail instead of selecting another folder.
-
-### Project metadata
-
-Projects use strict **schema 5**; settings remain **schema 1**. A project records
-independent title/search state, locations with automatic/custom names and
-center/dimensions, permanent frozen timestamps, nested detail variants, editing
-location ID and an independent active capture ID.
-
-**Add Location**, **Duplicate** and **Edit Area** use an in-memory draft.
-Drawing and dragging update the draft. **Save Location** inserts one unfrozen
-location with no captures. **Save Changes** checks the original saved location
-before replacing its area. **Cancel** leaves the project record unchanged.
-An eligible frozen area uses **Adjust Area** and **Apply Area** instead.
-Project title and search text still autosave. Decimal latitude and longitude
-pairs resolve locally. Choosing a place stores the submitted query and exact
-result coordinates independently of any draft.
-
-In **Add Location** and **Rename…**, click **Auto Name** to use the recommended
-name. Once the lookup finishes, the button shows the number of distinct names.
-Open its menu to choose an alternative or use coordinates. A small footprint
-favors a selected place inside it, followed by district, city and region.
-Wider areas favor the district or city. When available, alternatives include
-the full in-area search title, street, street or district with city, city
-alone, city with state or region, and state. These are saved as fixed custom
-labels. Automatic city labels show the
-city, coordinates rounded to two decimal places and
-area rounded to whole square meters, for example
-`Chicago (41.88, -87.63), 40,000 m²`. The capture retains full precision.
-Choose **Rename…** on the selected location to change its name or restore
-automatic naming. A manual name cancels pending suggestions.
-
-Each variant owns its stable ID, current request/source/prepared reference and
-earlier source attempts. Registration freezes a location and pins a source
-atomically. Applying an area edit updates all pending variants together while
-preserving IDs and earlier files; any completed capture locks the area. Confirmed
-variant/location deletion includes every recorded attempt. Copies never reuse
-source/prepared references. Title/search/location edits serialize, and activation
-cannot overwrite a location draft.
-
-A variant can have an optional custom name of up to 256 UTF-8 bytes. Clearing
-it restores the detail-based label. The inspector and navigator show the
-actual detail and number repeated automatic labels within a location. Renaming
-does not change the source, download, preparation or previously submitted jobs.
-
-Projects opens in last-modified order using the date from the saved project
-record. The name sort and search filter are temporary. MapKit snapshots frame
-the last selected saved location independently of the workspace camera and
-unsaved edits. If that location is unavailable, the card uses the saved editing
-location or the first remaining location. At most two snapshots run at once.
-Map imagery is optional for opening, renaming and deleting projects.
-
-From Projects or an open project, use **⌘N** for New Project and **⌘,**
-for Settings. **⌘F** focuses the project search or the location filter.
-In a project, **⌥⌘F** focuses place search. The Project menu also opens
-Queue Manager and provides actions for the current selection. **Add Variant**
-opens the parent location’s inspector. The name and detail stay in memory
-when the inspector closes and reset when selection changes. Only **Create
-Variant** registers the variant. The View menu controls the inspector and
-frames the selected area or resets a loaded model’s camera.
-
-The workspace stores selection, expanded locations, map centre and distance,
-and inspector visibility in [library settings](APP_STORAGE.md#managed-locations).
-A selected variant uses its parent's footprint. With no saved preference, a
-capture under another location leaves the saved editing location selected.
-Collapsing or filtering keeps the inspector target and any running jobs.
-Activity provides progress and cancellation across projects and retains the ten most recent completions in memory.
-
-The library retains one download queue with two acquisition slots across all
-projects and FIFO admission for additional variants. Each queued job pins its
-project, variant and source attempt IDs, with its own task, progress, error and
-pause/cancel action. A worker's slot is released after it stops. Completion and
-preparation validate and update that variant without changing selection or
-pending location edits. A cancelled queue entry never starts acquisition.
-
-One preparation slot serves the download queue. A shared worker gate also
-serializes native preparation with manual preview and export preparation. A
-finished download releases its network slot before waiting for preparation.
-The source becomes available for export after download; controls stay disabled
-while its automatic preparation remains active. Export is hidden for incomplete
-sources. Editing source detail/area and deleting active variants, their locations
-or projects are refused; unrelated locations/projects remain usable.
-
-The queue is session-only. Incomplete archives retain SDK checkpoints across
-launches and resume only on an explicit action. Starting or resuming clears the
-variant's previous job error and suppresses its old archive interruption while
-the queued attempt is active. Fresh failures appear normally; other variants
-keep their diagnostics. Late progress from earlier attempts is ignored.
-
-Neither format stores credentials. Unknown versions and missing required keys
-fail explicitly. The app has no runtime old-format reader, automatic migration
-or source-folder inference.
-
-### Export filenames and history
-
-The app exports whole variants. On macOS versions before 26, the app hides
-the vertex color option for USDZ and Optimized USDZ and omits that channel
-from new exports, queue submissions, metadata and filename tags. It preserves
-the GLB color preference across format changes. A saved USDZ queue request
-that requires vertex colors remains unchanged and reports an incompatibility
-when run on these systems. Submit a new request to export without colors.
-
-Vertex colors are off by default in the app. On macOS 26 and later, all four formats offer them. UV coordinates,
-materials and textures remain selectable on all supported systems. New combined GLB,
-optimized GLB, USDZ and optimized USDZ files omit normals; internal preparation and previews
-retain normal generation. The public SDK retains its configurable normals option
-and full defaults. Separate prepared-model folders preserve their source bytes.
-
-**Settings → Export Filenames** controls new automatic names. The default
-combines the location label, detail, optional optimized marker and channel
-tags with underscores, for example
-`Millennium_Park_High_optimized_geom_uv_mat_tex.glb`.
-The location field uses the city for an automatic city label. Optional fields
-include project, custom variant, coordinates to five decimal places, requested
-area in whole square meters and local date. Separators are underscore, hyphen
-or space. Channel tags start with `geom`, then include enabled `norm`, `vcol`,
-`uv`, `mat` and `tex` in that order. The format supplies the extension.
-A manual stem stays with that variant for the session until **Use Auto Name**.
-Invalid names block submission. The complete filename is limited to 245 UTF-8
-bytes to leave room for the optional GLB companion suffix.
-
-Earlier exports and SDK-authored files may include `norm`; their actual recorded
-channels still drive history inspection and automatic rename suggestions.
-The GLB scene/root node and USDZ metadata retain the unmodified chosen name; capture identity
-metadata restores the authored name on import.
-
-Each export offers **Rename…** and **Delete…** while project work is idle.
-Rename accepts letters, numbers, spaces, periods, hyphens and underscores, keeps
-the original `.glb` or `.usdz` extension and moves any GLB information companion
-alongside it.
-Names must fit within 245 UTF-8 bytes including the extension, reserving room for the
-companion suffix. Rename preserves the export UUID, captured identity and file
-contents. Delete requires confirmation, moves that export's output folder to
-macOS Trash and removes its history entry. Missing files can also be removed
-from history. Both actions leave the variant's source and prepared models intact.
-See [storage lifetimes and failure handling](APP_STORAGE.md#source-preparation-and-export-lifetimes).
-
-The rename sheet's **Use Auto Name** action resolves the city at the export record's
-immutable capture centre and fills an editable city/coordinate/area/detail filename.
-Area comes from that export's saved capture dimensions.
-Content tags come from the exported file's recorded options; older GLBs without
-those options omit the tags. Auto only prepares a draft: the current map,
-location name, files and export history do not change until Rename is chosen.
-Failed lookup retains the existing draft and shows an error. Dismissal or manual
-editing cancels the lookup and rejects late results.
-
-Export history retains its schema and texture flag; detailed channel choices
-are stored in each new GLB or USDZ. Each history entry lists its recorded geometry,
-normals, vertex colors, UV coordinates, materials and textures. The app reads
-those choices from the GLB's bounded JSON header through
-`EarthGLBExporter.exportedOptions(fileURL:)`, without decoding geometry or relying
-on its filename or the current toggle settings. Optimized GLB also reads the
-recorded reduction through `exportedOptimization(fileURL:)`, retaining its
-settings and counts through rename and reopening. USDZ history reads the embedded
-metadata through `EarthUSDZExporter.metadata(fileURL:)` and reports source/output
-triangle counts, achieved meter error and whether optimization was selected. Missing files or absent choices
-display unavailable contents; malformed output metadata reports a per-file error without
-discarding history. The optional information companion is not required.
-
-### Global variant export queue
-
-Each downloaded variant offers **Add to Queue** beside its immediate export
-button. Adding captures the current format, included channels, optimization,
-source identity, preparation profile and names. The same variant can be queued
-with different delivery choices; an identical pending/running request displays
-**Already queued**. Subsequent control edits or renames do not modify that entry.
-
-**Queue Manager** on the Projects screen and in the project toolbar
-opens the same app-wide queue. Rows identify project, location, variant, format,
-settings and status. **Show Source** checks the project, location, variant and
-source identity before navigation. **Start Checked** processes checked pending
-entries. **Collect Checked…** copies checked completed entries.
-Select All/Deselect All and Remove Checked are available. Removing an entry
-leaves exported files and project history intact. Up/down controls reorder the
-stopped queue. Failed/cancelled rows offer Retry with their original request.
-Completed rows offer **Show in Finder** for the saved export, including while
-other queued items run. Reveal follows later history renames by export identity
-and reports missing files explicitly.
-
-Exports run one at a time and continue across navigation. An individual error
-does not discard other results. **Stop Queue** waits for the worker to stop and keeps
-completed files; other entries remain pending. Pending rows can be unchecked or
-removed before their turn, and the active row stays locked. Newly added or
-retried entries wait for a later START. New project work waits until the batch
-stops; the existing shared gate still serializes native preparation.
-
-The versioned queue is saved across launches and reopens stopped. An interrupted
-running attempt checks only its exact saved export UUID in project history, so
-a committed tracked output remains complete. No capture transport or export is
-started on launch, and no output directory scan adopts untracked files. Pending
-queue saves and active work block storage relocation.
-
-COLLECT selects a destination folder and copies completed output files plus
-optional GLB companions into a new batch folder. Repeated filenames gain numeric
-suffixes, applied to companions as well. Collection follows later history
-renames by export identity, verifies copied bytes and leaves originals in place.
-It never overwrites existing destination files. Missing/deleted results fail
-explicitly. Cancelling a copy removes its unpublished batch; cancelling after
-batch publication retains the completed copy. See the
-[storage and collection contract](APP_STORAGE.md#global-export-queue-and-collection).
-
-### Exported model viewer
-
-Each available export-history entry offers VIEW. One dedicated app window uses
-`EarthExportViewerViewModel` for selection/job state and
-`EarthExportViewerService` for worker reads and GPU preparation. GLB uses
-`EarthCaptureImporter`; USDZ uses `EarthUSDZExportReader`. Both feed the existing
-Metal preview scene builder and renderer, with source unlit color or the same
-simple lit-preview lighting used by capture previews. The viewer is not a
-reference for every consuming app's PBR environment.
-
-The picker lists saved files for the requested variant. Format, bytes, vertices
-and triangles are cached from the delivered file; current export toggles do not
-change an existing view. No source acquisition, preparation or re-export occurs.
-Switching exports within the same variant preserves the camera for comparison.
-Orbit/pan/zoom and Frame All share one camera; pan is enabled only for this
-viewer, leaving capture-preview gestures unchanged.
-
-A replacement clears the prior scene, cancels its job and waits for native work
-to finish before starting the latest request. Stale completion cannot publish.
-Close cancels work and releases the scene/renderer. An explicit retry rechecks
-history and current file availability. GPU admission uses the existing automatic
-working-set budget, including prior allocations, viewport and upload headroom;
-no implicit decimation or texture reduction is applied to fit the viewer.
-
-Whole-map decoding has viewer-specific source, vertex and decoded-texture
-allowances derived from the remaining device budget and physical memory. It
-does not apply the SDK's per-capture defaults to a combined exported map. Texture
-edges remain bounded to 16,384 pixels and native nodes to 100,000. These are
-conservative admission allowances, not a peak process-memory guarantee. File,
-decode and GPU admission failures identify the viewer limit and its allowance.
-
-The app-files owner holds an export read lease through decode/upload. Rename,
-export deletion and project deletion reject mutations of files still being read;
-unrelated metadata work remains available. After upload, GPU resources are
-independent of the source file. See [export read ownership](APP_STORAGE.md#export-viewer-read-lifetime).
-
-### Sharing saved models
-
-**Share…** presents the macOS sharing picker with the exact standalone files.
-**Share as ZIP…** stages verified copies and packages one temporary flat ZIP
-with matching GLB information companions. Both commands are available from
-export history and the model viewer. Project-wide history and Queue Manager
-support batches. Queue sharing includes only checked completed results.
-See [sharing lifetime](APP_STORAGE.md#sharing-saved-exports).
-
-### Preview ownership
-
-The app imports/prepares on a worker and uses event-driven Metal drawing.
-A failed memory check exposes the budget, existing allocations, viewport
-reserve, upload headroom, partial or complete estimates and available measured
-allocations. A new load clears the report. Recovery choices require explicit
-action. They leave the export profile and saved files unchanged.
-SwiftUI observes prepared presentation values rather than vertex arrays or GPU
-resources. File authorization remains active through completion/cancellation.
-
-## Local request counter
-
-Settings shows **Requests — last 30 days**, **Session requests** and
-**Clear Counter…**. Counts include actual attempts from this example on this Mac:
-download, resume, failures, cancellations and explicit retries. Root/session
-attempts are separate from child JSON metadata and GLB payload requests. Cached
-downloads and offline preparation, preview, save and reopening add no requests.
-
-History persists across launches in the managed request database above. The
-rolling window is exactly **30 × 24 hours**; older entries expire automatically.
-The display shows tracking start/clear time. Earlier requests, the CLI probe,
-Google Console and other apps/devices are excluded.
-
-**Clear Counter…** asks for confirmation before resetting local statistics,
-including during capture. Late completions cannot restore cleared requests. Captures, keys, checkpoints and Google
-usage remain intact. **Usage details** separates metadata/GLB requests and
-completed, failed, cancelled and pending/interrupted outcomes.
-
-A session count means a root-tileset attempt, not a confirmed charge. Counters do
-not report billing-account usage, remaining allowance or a calendar billing month.
-History contains no keys, URLs, tokens, addresses or payloads. Storage failures
-show incomplete tracking and do not stop downloads.
-
-## Credentials
-
-The optional Keychain generic-password item uses service
-`com.jvclabs.MessEarthKit.MapTiles` and account `default`, independently of the
-Google Cloud project ID. Save failures are explicit. Keys stay out of
-project/settings JSON and source artifacts.
-
-**Check Public IPs** and **Refresh** make independent, ephemeral HTTPS requests
-to `api.ipify.org` and `api6.ipify.org`. These checks use no Google credentials
-and do not count as tile requests. Results stay in memory until the view closes
-or a new check begins. Only an exact match between the observed IPv6 address
-and an active interface with a /64 mask enables the subnet copy action. This
-cannot establish who controls the network or which route Google sees.
-
-The download recovery sheet is available for IP-restricted and unclassified
-HTTP 403 responses, including retained interruption messages. Copy actions
-place a single address or CIDR on the system clipboard. The user edits the
-rules in Google Cloud and explicitly retries the existing download.
-
-For setup, error messages, IP/subnet restrictions and recovery steps, see the
-[README troubleshooting section](../README.md#troubleshooting).
-
 ## Verify locally
 
-Run from the repository root, using a stable SwiftPM scratch path outside the
-checkout and normal Xcode DerivedData:
+From the repository root, keep the SwiftPM scratch directory outside the
+checkout and reuse it across runs.
 
 ```sh
 earth_build_root="$HOME/Library/Developer/Xcode/DerivedData/MessEarthKit"
-swift test --scratch-path "$earth_build_root/swiftpm"
-swift run --scratch-path "$earth_build_root/swiftpm" MessEarthKitIntegrationProbe
-xcodebuild -project MessEarthKit/MessEarthKit.xcodeproj \
-  -scheme MessEarthKitExample -destination 'platform=macOS,arch=arm64' build
+swift test --arch arm64 --scratch-path "$earth_build_root/swiftpm"
+swift run --arch arm64 --scratch-path "$earth_build_root/swiftpm" MessEarthKitIntegrationProbe
 ```
 
 If an enclosing workspace defines a build-cache location, set `earth_build_root`
@@ -1378,7 +1032,7 @@ Explicit live mode accepts `--capture latitude longitude width depth error new-f
 and reads the API key from stdin. It verifies saved/reopened triangle counts and
 bounds; the new destination doubles as a recovery folder on failure.
 
-Fixture contracts and provenance:
+The following notes document the fixtures and their provenance.
 
 - [Orientation fixture and authoring script](../Tools/IntegrationProbe/Fixtures/Orientation/README.md)
 - [Independent Draco fixture and CC-BY-4.0 attribution](../Tests/MessEarthKitTests/Fixtures/DracoBox/PROVENANCE.md)

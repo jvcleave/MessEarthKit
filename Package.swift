@@ -36,16 +36,6 @@ let package = Package(
             ],
             resources: [.copy("Fixtures")]
         ),
-        // Compile actual app storage/workflow/renderer sources for headless verification,
-        // without exposing app types from the public SDK or launching its UI.
-        .testTarget(
-            name: "MessEarthKitAppFilesTests",
-            dependencies: ["MessEarthKit"],
-            path: "MessEarthKit/MessEarthKit",
-            exclude: ["Assets.xcassets", "Presentation", "Rendering/EarthPreviewView.swift", "Services", "MessEarthKitApp.swift"],
-            sources: ["Storage", "Workflow", "Rendering/EarthPreviewResources.swift", "Rendering/EarthPreviewSceneBuilder.swift", "Rendering/EarthRegionPreviewLoader.swift", "Rendering/EarthPreviewRenderer.swift", "Rendering/EarthGLBThumbnailRenderer.swift"],
-            resources: [.copy("Rendering/EarthPreviewShaders.metal")]
-        ),
         .executableTarget(
             name: "MessEarthKitIntegrationProbe",
             dependencies: ["MessEarthKit"],

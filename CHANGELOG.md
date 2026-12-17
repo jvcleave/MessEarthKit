@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.1
+
+- Separate the macOS application and its tests from the Swift package.
+  Keep the library, SDK tests, command-line probe and offline fixtures in
+  this repository. This packaging change preserves the 1.2.0 public APIs,
+  dependency versions and file formats.
+
 ## 1.2.0
 
 - Add offline region, spatial area, neighborhood and city exports through

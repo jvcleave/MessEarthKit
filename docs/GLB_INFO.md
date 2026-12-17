@@ -1,6 +1,6 @@
 # Optional GLB information companion
 
-The example app exports `<name>.glb` and `<name>.glb.info.json` into the same output
+A paired export places `<name>.glb` and `<name>.glb.info.json` in the same output
 directory. The GLB is a standalone glTF asset. Consumers may use the companion for
 library labels, location, statistics and a thumbnail without decoding geometry or
 uploading textures. Copy both files to retain that information; copying only the
@@ -16,25 +16,18 @@ optional info URL and any companion warning.
 The exporter hashes the exact bytes while writing the GLB. It derives statistics
 and bounds from the selected output, including the captured export options.
 Location metadata comes from the preflight plan's geographic origin and optional
-`EarthCaptureIdentity`, matching the data embedded in the GLB. The example app
-supplies that identity from the saved location name and variant's capture request;
-no geocoding or current map selection is used when writing the companion.
+`EarthCaptureIdentity`, matching the data embedded in the GLB. Supply this identity
+from the capture request and display name when preparing the export plan.
 Sidecar generation does not change the GLB bytes. Existing destinations are never
 overwritten. A thumbnail or companion failure cannot remove a published GLB;
-the delivery reports a warning and the app still records its export history.
+the delivery reports a warning.
 
 The optional `EarthGLBExportPreview` contains awaited, actor-neutral `consume`
 and `finish` callbacks. `consume` receives the current delivered part. Optimized
 GLB parts contain reduced geometry and regenerated flat normals when omitted;
 release it before returning. `finish` returns PNG data after all parts succeed.
-Rendering and file authorization belong to the host, not the SDK. A failed part
-omits the entire thumbnail rather than presenting an incomplete region.
-
-The example app composites a 256-by-256 image using the same camera and appearance
-controls as its preview renderer. It preserves depth/color between parts and
-releases each part after GPU completion. Each upload is admitted against a
-256 MiB part budget and the device working set. Exceeding that budget leaves
-`thumbnail` null, retains the complete GLB and reports the preview warning.
+The host handles rendering and file authorization. A failed part omits the
+entire thumbnail. The GLB remains usable without the preview.
 
 ## JSON schema 1
 
