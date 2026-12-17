@@ -22,7 +22,8 @@ struct EarthAssetPartition
         meshes: [EarthMesh],
         materials: [EarthMaterial],
         profile: EarthAssetSpatialProfile,
-        textureLimit: Int?
+        textureLimit: Int?,
+        city: Bool = false
     ) throws -> [Self]
     {
         var items: [Item] = []
@@ -54,58 +55,81 @@ struct EarthAssetPartition
                 draws: 1
             ))
         }
-        return try split(items, payloadLimit: profile.maximumPageBytes - 16, span: profile.targetSpanMeters)
+        return try split(items, payloadLimit: profile.maximumPageBytes - 16, span: profile.targetSpanMeters, allowsLargeMesh: city)
     }
 
-    /// Median cuts keep recursion bounded. Split in the horizontal plane,
-    /// using the stable input ordinal for equal centers and vertical stacks.
-    static func split(_ items: [Item], payloadLimit: Int, span: Float? = nil) throws -> [Self]
+    static func split(
+        _ items: [Item],
+        payloadLimit: Int,
+        span: Float? = nil,
+        allowsLargeMesh: Bool = false
+    ) throws -> [Self]
     {
-        var result: [Self] = []
-        func visit(_ members: [Item]) throws
-        {
-            try Task.checkCancellation()
-            guard let first = members.first else { throw EarthPreparationError.invalidCollection }
-            var low = first.bounds.minimum
-            var high = first.bounds.maximum
+        let pieces = try divide(items.map(\.bounds), span: span, maximumCount: allowsLargeMesh ? .max : EarthAssetCatalog.maximumRegions)
+        { indices in
+            if allowsLargeMesh, indices.count == 1, let only = indices.first
+            { return items[only].bytes <= EarthAssetCatalog.maximumPackBytes - 16 }
             var bytes = 0
             var overview = 0
             var draws = 0
-            var centersLow = SIMD3<Float>(repeating: .infinity)
-            var centersHigh = SIMD3<Float>(repeating: -.infinity)
-            for item in members
+            for index in indices
             {
-                low = simd_min(low, item.bounds.minimum)
-                high = simd_max(high, item.bounds.maximum)
-                let center = item.bounds.minimum * 0.5 + item.bounds.maximum * 0.5
-                centersLow = simd_min(centersLow, center)
-                centersHigh = simd_max(centersHigh, center)
-                bytes += item.bytes
-                overview += item.overviewBytes
-                draws += item.draws
+                bytes += items[index].bytes
+                overview += items[index].overviewBytes
+                draws += items[index].draws
+            }
+            return bytes <= payloadLimit && overview <= EarthAssetCatalog.maximumOverviewBytes && draws <= 8192
+        }
+        return pieces.map { piece in Self(indices: piece.indices.map { items[$0].index }.sorted(), bounds: piece.bounds) }
+    }
+
+    /// Split on the widest spread of centers. Preserve source order within
+    /// each result so the fit check and the pack writer see identical inputs.
+    static func divide(
+        _ bounds: [EarthAssetBounds],
+        span: Float? = nil,
+        maximumCount: Int = .max,
+        fits: ([Int]) throws -> Bool
+    ) throws -> [Self]
+    {
+        var result: [Self] = []
+        let centers = bounds.map { $0.minimum * 0.5 + $0.maximum * 0.5 }
+        func visit(_ indices: [Int]) throws
+        {
+            try Task.checkCancellation()
+            guard let first = indices.first else { throw EarthPreparationError.invalidCollection }
+            var low = bounds[first].minimum
+            var high = bounds[first].maximum
+            var centersLow = centers[first]
+            var centersHigh = centers[first]
+            for index in indices
+            {
+                low = simd_min(low, bounds[index].minimum)
+                high = simd_max(high, bounds[index].maximum)
+                centersLow = simd_min(centersLow, centers[index])
+                centersHigh = simd_max(centersHigh, centers[index])
             }
             let extent = high - low
-            let fits = bytes <= payloadLimit && overview <= EarthAssetCatalog.maximumOverviewBytes && draws <= 8192
-            if fits, members.count == 1 || max(extent.x, extent.z) <= (span ?? .infinity)
+            if indices.count == 1 || max(extent.x, extent.z) <= (span ?? .infinity), try fits(indices)
             {
-                guard result.count < EarthAssetCatalog.maximumRegions else { throw EarthAssetExportError.capacityExceeded }
-                result.append(Self(indices: members.map(\.index).sorted(), bounds: EarthAssetBounds(minimum: low, maximum: high)))
+                guard result.count < maximumCount else { throw EarthAssetExportError.capacityExceeded }
+                result.append(Self(indices: indices, bounds: EarthAssetBounds(minimum: low, maximum: high)))
                 return
             }
-            guard members.count > 1 else { throw EarthAssetExportError.capacityExceeded }
+            guard indices.count > 1 else { throw EarthAssetExportError.capacityExceeded }
             let spread = centersHigh - centersLow
             let axis = spread.x >= spread.z ? 0 : 2
-            let ordered = members.sorted
+            let ordered = indices.sorted
             { a, b in
-                let x = a.bounds.minimum[axis] * 0.5 + a.bounds.maximum[axis] * 0.5
-                let y = b.bounds.minimum[axis] * 0.5 + b.bounds.maximum[axis] * 0.5
-                return x == y ? a.index < b.index : x < y
+                let x = centers[a][axis]
+                let y = centers[b][axis]
+                return x == y ? a < b : x < y
             }
             let middle = ordered.count / 2
-            try visit(Array(ordered[..<middle]))
-            try visit(Array(ordered[middle...]))
+            try visit(ordered[..<middle].sorted())
+            try visit(ordered[middle...].sorted())
         }
-        try visit(items)
+        try visit(Array(bounds.indices))
         return result
     }
 

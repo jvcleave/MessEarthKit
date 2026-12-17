@@ -7,7 +7,7 @@ import Testing
 /// Widen the authored four-meter block to meet its neighbor and raise the box
 /// to eight meters. A coplanar center vertex gives the simplifier work it can
 /// do without touching the four protected corners or changing the UV plane.
-private func adjacentBlocks(_ parent: URL, blended: Bool = false) async throws -> EarthPreparedCollection
+func adjacentBlocks(_ parent: URL, blended: Bool = false, count: Int = 2, largeTexture: Bool = false) async throws -> EarthPreparedCollection
 {
     let resources = try precheckFixtureResources(flatNormals: false)
     let glb = try #require(resources["/v1/3dtiles/block.glb"])
@@ -40,6 +40,30 @@ private func adjacentBlocks(_ parent: URL, blended: Bool = false) async throws -
     for i in 0 ..< 3 { accessors[i]["count"] = 5 }
     accessors[3]["count"] = 12
     buffers[0]["byteLength", default: 0] += delta
+    if largeTexture
+    {
+        // Exactly 8 MiB of native texels. Geometry pushes one indivisible
+        // draw over the v3 page limit without triggering the index warning.
+        let context = try #require(CGContext(
+            data: nil,
+            width: 2048,
+            height: 1024,
+            bitsPerComponent: 8,
+            bytesPerRow: 8192,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let png = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(png, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
+        try #require(CGImageDestinationFinalize(destination))
+        let offset = try #require(views[4]["byteOffset"])
+        binary = Data(binary.prefix(offset))
+        binary.append(png as Data)
+        views[4]["byteLength"] = png.length
+        buffers[0]["byteLength"] = binary.count
+        while !binary.count.isMultiple(of: 4) { binary.append(0) }
+    }
     json["buffers"] = buffers
     json["bufferViews"] = views
     json["accessors"] = accessors
@@ -52,7 +76,7 @@ private func adjacentBlocks(_ parent: URL, blended: Bool = false) async throws -
     for word: UInt32 in [UInt32(binary.count), 0x004E4942]
     { withUnsafeBytes(of: word.littleEndian) { output.append(contentsOf: $0) } }
     output.append(binary)
-    let archive = try preparationArchive(parent: parent, count: 2, sourceOverride: output)
+    let archive = try preparationArchive(parent: parent, count: count, sourceOverride: output)
     return try await EarthModelPreparer().prepare(
         archive: archive,
         directoryURL: parent.appendingPathComponent("prepared"),
@@ -429,4 +453,95 @@ private func checkPreview(_ url: URL, catalog: EarthAssetCatalog) throws
     let ground = try #require(capture.meshes.first)
     await #expect(throws: EarthAssetExportError.unsupportedMaterial(modelID: 1, meshID: ground.id))
     { try await EarthAssetExporter().preflight(collection: collection, overview: EarthMeshOptimizationProfile(), overviewTextureDimension: 1) }
+}
+
+@Test func earthAssetExpandedAndSplitCitiesHaveIdenticalCoverage() async throws
+{
+    let parent = try preparationParent()
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let collection = try await adjacentBlocks(parent)
+    let exporter = EarthAssetExporter()
+    let estimate = try await exporter.assessCity(collection: collection)
+    #expect(estimate.isEstimate && estimate.limit == nil)
+    let destination = parent.appendingPathComponent("Expanded.messearth")
+    let root = try await exporter.exportCity(collection: collection, directoryURL: destination, delivery: .unrestricted, maximumJobs: 2)
+    let full = try EarthAssetCatalog(manifestData: Data(contentsOf: root.appendingPathComponent("manifest.json")))
+    #expect(full.manifest.version == 4 && full.manifest.coversEntireSource)
+    try checkPreview(root, catalog: full)
+    let url = parent.appendingPathComponent("Split 41.88 -87.63.messearth")
+    let folder = try await exporter.exportCity(collection: collection, directoryURL: url, delivery: .multiplePackages, maximumJobs: 4)
+    #expect(folder.lastPathComponent == "Split 41.88 -87.63 Parts")
+    let inventory = try Data(contentsOf: folder.appendingPathComponent("collection.json"))
+    let json = try #require(JSONSerialization.jsonObject(with: inventory) as? [String: Any])
+    let parts = try #require(json["parts"] as? [[String: Any]])
+    #expect(parts.count == 2)
+    var seen = Set<Int>()
+    for part in parts
+    {
+        let area = folder.appendingPathComponent(try #require(part["folder"] as? String))
+        let bytes = try Data(contentsOf: area.appendingPathComponent("manifest.json"))
+        let catalog = try EarthAssetCatalog(manifestData: bytes, expectedSHA256: #require(part["manifestSHA256"] as? String))
+        try checkPreview(area, catalog: catalog)
+        #expect(catalog.manifest.version == 4 && !catalog.manifest.coversEntireSource)
+        #expect(catalog.manifest.sourceSHA256 == full.manifest.sourceSHA256)
+        #expect(catalog.manifest.origin == full.manifest.origin)
+        #expect(catalog.manifest.attributions == full.manifest.attributions)
+        for region in catalog.manifest.regions
+        {
+            #expect(seen.insert(region.id).inserted)
+            #expect(try full.region(region.id).overview.sha256 == region.overview.sha256)
+            for level in EarthAssetCatalog.Refinement.allCases
+            {
+                let slice = try catalog.slice(region.id, level: level)
+                let pack = try Data(contentsOf: area.appendingPathComponent(catalog.packs[slice.pack].name))
+                _ = try catalog.decode(pack[slice.range], regionID: region.id, refinement: level)
+                #expect(try full.slice(region.id, level: level).file.sha256 == slice.file.sha256)
+            }
+        }
+    }
+    #expect(seen == Set(full.manifest.regions.map(\.id)))
+    await #expect(throws: EarthPreparationError.invalidDestination)
+    { try await exporter.exportCity(collection: collection, directoryURL: url, delivery: .multiplePackages, maximumJobs: 4) }
+}
+
+@Test func earthAssetLargeCityCanCancelBeforeOpeningGeometry() async throws
+{
+    let parent = try preparationParent()
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let index = try EarthPreparationIndex(
+        directoryURL: parent.appendingPathComponent("prepared"),
+        profile: EarthPreparationProfile(),
+        origin: EarthGeographicOrigin(latitude: 0, longitude: 0),
+        sourceIdentifier: String(repeating: "a", count: 64)
+    )
+    // An index and empty roots suffice. Attempting to decode even one model
+    // before asking for the choice would throw an import error here.
+    for id in 1 ... 32
+    {
+        try EarthPreparedCollectionFiles.createModel(id: id, files: index.files)
+        try index.files.write(Data(), to: "models/model-\(id)/tileset.json")
+        try index.commitModel(
+            id: id,
+            tileCount: 64,
+            estimate: EarthCaptureGeometryEstimate(vertices: 900000, indices: 900000, textureBytes: 33554432, textureDimension: 512),
+            bytes: 1000000,
+            assets: []
+        )
+    }
+    try index.files.write(Data(), to: "tileset.json")
+    try index.finish(.ready)
+    let collection = try index.snapshot()
+    let destination = parent.appendingPathComponent("Large.messearth")
+    let exporter = EarthAssetExporter()
+    await #expect(throws: CancellationError.self)
+    {
+        try await exporter.exportCity(collection: collection, directoryURL: destination, maximumJobs: 4, chooseLargeCity: { assessment in
+            #expect(assessment.isEstimate && assessment.limit == .overview)
+            #expect(assessment.overviewBytes > EarthCityAssessment.overviewLimit)
+            #expect(assessment.tileCount == 2048)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: parent.path) == ["prepared"])
+            throw CancellationError()
+        })
+    }
+    #expect(try FileManager.default.contentsOfDirectory(atPath: parent.path) == ["prepared"])
 }

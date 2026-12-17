@@ -1,9 +1,15 @@
 # Changelog
 
-## Unreleased
+## 1.2.0
 
-- Use the standalone MessEarthAssetKit 1.0.0 library for `.messearth`
-  delivery. Existing v1, v2 and v3 packages remain compatible.
+- Add offline region, spatial area, neighborhood and city exports through
+  `EarthAssetExporter`. Use `assessCity` to check prepared model counts and
+  estimate overview size before processing geometry.
+- Support one to four concurrent city jobs. Standard city exports use v3.
+  Opt in to a single expanded city or a collection of spatial packages for
+  v4 delivery. Existing source archives and prepared models stay unchanged.
+- Use MessEarthAssetKit 1.1.0 for package validation and delivery. Readers
+  need v4 support for the expanded and split layouts.
 - Add optional `.glb.info.json` delivery with statistics, export settings,
   attribution, size/SHA-256 matching and a bounded PNG from the example app.
 - Include selected GLB contents in app export filenames using `geom`, `norm`,

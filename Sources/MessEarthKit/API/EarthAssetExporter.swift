@@ -9,6 +9,7 @@ public enum EarthAssetExportError: Error, Equatable, Sendable
     case invalidSpatialProfile
     case capacityExceeded
     case invalidDelivery
+    case invalidMaximumJobs
 }
 
 /// Export one complete package or a set of spatially partitioned areas.
@@ -87,18 +88,39 @@ public actor EarthAssetExporter
         catch is EarthAssetError { throw EarthAssetExportError.invalidDelivery }
     }
 
+    /// Does not import models or generate temporary pages.
+    public func assessCity(collection: EarthPreparedCollection) throws -> EarthCityAssessment
+    {
+        try EarthCityAssessment.estimate(collection)
+    }
+
     /// Export one complete prepared collection with three independently
     /// simplified copies and the original full-resolution spatial pages.
+    /// Each job owns one prepared model through all four levels. The limit
+    /// must be in 1 ... 4. Available memory can reduce concurrency further.
     public func exportCity(
         collection: EarthPreparedCollection,
         directoryURL: URL,
+        delivery: EarthCityDelivery? = nil,
+        maximumJobs: Int = 1,
+        chooseLargeCity: (@Sendable (EarthCityAssessment) async throws -> EarthCityDelivery)? = nil,
         progress: @Sendable (Progress) -> Void = { _ in }
     ) async throws -> URL
     {
         guard !isWorking else { throw EarthCaptureError.alreadyCapturing }
+        guard (1 ... 4).contains(maximumJobs) else { throw EarthAssetExportError.invalidMaximumJobs }
         isWorking = true
         defer { isWorking = false }
-        do { return try await EarthAssetCity(collection: collection).export(directoryURL: directoryURL, progress: progress) }
+        do
+        {
+            return try await EarthAssetCity(collection: collection, maximumJobs: maximumJobs).export(
+                directoryURL: directoryURL,
+                delivery: delivery,
+                chooseLargeCity: chooseLargeCity,
+                progress: progress
+            )
+        }
+        catch EarthAssetError.capacityExceeded { throw EarthAssetExportError.capacityExceeded }
         catch is EarthAssetError { throw EarthAssetExportError.invalidDelivery }
     }
 
@@ -403,6 +425,11 @@ public actor EarthAssetExporter
     {
         guard url.isFileURL, partitioned ? url.pathExtension.isEmpty : url.pathExtension.lowercased() == "messearth"
         else { throw EarthPreparationError.invalidDestination }
+        return try checkedDestination(url, source: source)
+    }
+
+    static func checkedDestination(_ url: URL, source: URL) throws -> URL
+    {
         var parent = url.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath()
         let destination = parent.appendingPathComponent(url.lastPathComponent, isDirectory: true)
         try EarthPreparedCollectionFiles.validateDestination(destination, outside: source)

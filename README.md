@@ -300,7 +300,7 @@ See [Google's IP and subnet restriction guidance](https://developers.google.com/
 
 ## SwiftPM
 
-The [1.1.0 release](https://github.com/jvcleave/MessEarthKit/releases/tag/1.1.0)
+The [1.2.0 package](https://github.com/jvcleave/MessEarthKit/tree/1.2.0)
 requires **macOS 15.6+** and **Swift 6.2+**. It exposes the `MessEarthKit` library.
 Your app supplies file access and rendering.
 
@@ -308,14 +308,14 @@ Your app supplies file access and rendering.
 
 In Xcode, choose **File → Add Package Dependencies**, enter
 [`https://github.com/jvcleave/MessEarthKit.git`](https://github.com/jvcleave/MessEarthKit.git),
-choose **Up to Next Major Version** starting at **1.1.0**, and add the
+choose **Up to Next Major Version** starting at **1.2.0**, and add the
 **MessEarthKit** product to your app target.
 See Apple's [package dependency guide](https://developer.apple.com/documentation/xcode/adding-package-dependencies-to-your-app).
 
 For an existing `Package.swift`, add this entry to the package's `dependencies`:
 
 ```swift
-.package(url: "https://github.com/jvcleave/MessEarthKit.git", from: "1.1.0")
+.package(url: "https://github.com/jvcleave/MessEarthKit.git", from: "1.2.0")
 ```
 
 Add the library product to the consuming target's `dependencies`:
@@ -325,7 +325,7 @@ Add the library product to the consuming target's `dependencies`:
 ```
 
 Use an exact version or Git revision when you need a fixed integration.
-The SDK uses [MessEarthAssetKit 1.0.0](https://github.com/jvcleave/MessEarthAssetKit/tree/1.0.0)
+The SDK uses [MessEarthAssetKit 1.1.0](https://github.com/jvcleave/MessEarthAssetKit/tree/1.1.0)
 for `.messearth` export. To read a delivered asset independently, use
 [the standalone library](https://github.com/jvcleave/MessEarthAssetKit#installation).
 SwiftPM resolves [MessGLBKit](https://github.com/jvcleave/MessGLBKit), which

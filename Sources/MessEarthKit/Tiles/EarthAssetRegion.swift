@@ -92,19 +92,39 @@ struct EarthAssetRegion
         writer: inout EarthAssetPageWriter
     ) throws
     {
-        let texture = material.baseColorTexture
-        let pixels = try texture?.decodedRGBA8(maximumDecodedBytes: EarthAssetCatalog.maximumPageBytes) ?? Data()
-        let image = try overviewImage(pixels, width: texture?.width ?? 0, height: texture?.height ?? 0, limit: textureLimit)
-        try append(
-            mesh,
-            id: id,
-            material: material,
-            sampler: texture.map(sampler),
-            pixels: image.pixels,
-            width: image.width,
-            height: image.height,
-            writer: &writer
-        )
+        try LevelSource(material).append(mesh, id: id, textureLimit: textureLimit, writer: &writer)
+    }
+
+    /// Keep the original pixels for just one draw. Every level samples them directly.
+    struct LevelSource
+    {
+        private let material: EarthMaterial
+        private let pixels: Data
+        private let sampler: EarthAssetPage.Sampler?
+
+        init(_ material: EarthMaterial) throws
+        {
+            self.material = material
+            let texture = material.baseColorTexture
+            pixels = try texture?.decodedRGBA8(maximumDecodedBytes: EarthAssetCatalog.maximumPageBytes) ?? Data()
+            sampler = texture.map(EarthAssetRegion.sampler)
+        }
+
+        func append(_ mesh: EarthMesh, id: Int, textureLimit: Int, writer: inout EarthAssetPageWriter) throws
+        {
+            let texture = material.baseColorTexture
+            let image = try overviewImage(pixels, width: texture?.width ?? 0, height: texture?.height ?? 0, limit: textureLimit)
+            try EarthAssetRegion.append(
+                mesh,
+                id: id,
+                material: material,
+                sampler: sampler,
+                pixels: image.pixels,
+                width: image.width,
+                height: image.height,
+                writer: &writer
+            )
+        }
     }
 
     private static func append(
