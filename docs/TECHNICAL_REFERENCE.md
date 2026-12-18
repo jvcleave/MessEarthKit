@@ -631,6 +631,57 @@ mesh decoding, but these byte-backed APIs retain their source/collection bounds.
 requested geometric error. Selection and output preparation are separate; a
 download never silently lowers requested detail to fit an output budget.
 
+Both `EarthDownloadRequest` and `EarthCaptureRequest` take `rotationDegrees`
+between 0 inclusive and 360 exclusive, clockwise from north. For example,
+at 90° the width runs north–south. The default is zero. North-up downloads
+omit this field when encoded, and requests without it decode as north-up.
+Rotation participates in resume identity, prechecks and paired detail selection.
+For local boxes and spheres the SDK projects bounds onto the two selection
+axes. Geographic regions and large surface bounds use the rotated footprint
+in a Mercator plane scaled at the center, with conservative coverage near
+poles. Model axes, origin, raw payloads and placement stay unchanged.
+
+### Metadata-only availability
+
+Use an authorized acquisition session to check a single download target.
+
+```swift
+let report = try await acquisition.checkAvailability(request: region)
+if report.status == .detailUnavailable,
+   let suggestion = try report.suggestedCrop() {
+    let preview = try report.rechecking(suggestion)
+    // Present the proposal for approval before changing the requested area.
+}
+```
+
+The scan uses the request observer and loads only JSON. It creates no archive.
+The default budget of 128 metadata requests includes the root. A skipped
+metadata branch makes the affected selection incomplete. Cancellation,
+transport errors, invalid metadata and exceeding 100,000 visited nodes throw.
+An acquisition actor accepts one scan or download at a time.
+
+A complete traversal reports no coverage when no GLB placements were selected.
+Available means the selection passes the detail rule. This cannot establish
+continuous ground coverage, visual quality or future network success. Region
+bounds are approximate geographic envelopes in degrees and may overlap.
+Additive parent content can exceed the target without blocking refinement.
+Use `blocksDetail` for blockers. A west longitude greater than east wraps.
+
+Keep the snapshot transient. On a worker, use `status(for:)` or
+`rechecking(_:)` for edits at the same target. The latter returns updated
+regions with zero new requests. Entering a previously skipped branch yields
+incomplete. Check another target separately. The snapshot contains no access
+URLs. A fresh download always uses current metadata.
+
+For a blocked selection below 85° absolute center latitude, the optional
+crop search considers up to 128 rectangles in the original local Mercator
+plane, retaining rotation and detail. It checks dimensions rounded inward to
+centimeters, with a minimum of one meter per side. It favors retained area,
+then smaller center shifts and less aspect ratio change. A nil result gives
+no guarantee that all possible crops would fail.
+
+### Raw acquisition limits
+
 Raw acquisition has no aggregate request, tile, source-byte, vertex, texture,
 node-count or model-count ceiling. Payloads stream serially to disk, are hashed
 and atomically published. Metadata has a separate **16 MiB JSON limit** with

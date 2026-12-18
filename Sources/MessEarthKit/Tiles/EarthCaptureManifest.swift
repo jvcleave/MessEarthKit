@@ -29,6 +29,7 @@ enum EarthCaptureManifest
             "requestedRegion": [
                 "latitude": request.center.latitude, "longitude": request.center.longitude,
                 "ellipsoidHeight": request.center.ellipsoidHeight,
+                "rotationDegrees": request.rotationDegrees,
                 "widthMeters": request.widthMeters, "depthMeters": request.depthMeters,
                 "maximumGeometricErrorMeters": request.maximumGeometricErrorMeters,
             ],

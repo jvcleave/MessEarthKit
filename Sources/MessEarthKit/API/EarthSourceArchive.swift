@@ -8,9 +8,11 @@ public struct EarthDownloadRequest: Codable, Equatable, Sendable
     public let center: EarthGeographicOrigin
     public let widthMeters: Double
     public let depthMeters: Double
+    /// Clockwise from north. Only the selection axes rotate.
+    public let rotationDegrees: Double
     public let maximumGeometricErrorMeters: Double
 
-    public init(center: EarthGeographicOrigin, widthMeters: Double = 200, depthMeters: Double = 200, maximumGeometricErrorMeters: Double = 4) throws
+    public init(center: EarthGeographicOrigin, widthMeters: Double = 200, depthMeters: Double = 200, rotationDegrees: Double = 0, maximumGeometricErrorMeters: Double = 4) throws
     {
         guard widthMeters.isFinite, depthMeters.isFinite, maximumGeometricErrorMeters.isFinite,
               widthMeters > 0, widthMeters <= 2 * .pi * 6378137,
@@ -20,10 +22,22 @@ public struct EarthDownloadRequest: Codable, Equatable, Sendable
         self.center = center
         self.widthMeters = widthMeters
         self.depthMeters = depthMeters
+        guard (0 ..< 360).contains(rotationDegrees) else { throw EarthImportError.invalidContent("Rotation must be at least 0 and less than 360 degrees.") }
+        self.rotationDegrees = rotationDegrees
         self.maximumGeometricErrorMeters = maximumGeometricErrorMeters
     }
 
-    private enum CodingKeys: String, CodingKey { case center, widthMeters, depthMeters, maximumGeometricErrorMeters }
+    private enum CodingKeys: String, CodingKey { case center, widthMeters, depthMeters, rotationDegrees, maximumGeometricErrorMeters }
+
+    public func encode(to encoder: any Encoder) throws
+    {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(center, forKey: .center)
+        try values.encode(widthMeters, forKey: .widthMeters)
+        try values.encode(depthMeters, forKey: .depthMeters)
+        if rotationDegrees != 0 { try values.encode(rotationDegrees, forKey: .rotationDegrees) }
+        try values.encode(maximumGeometricErrorMeters, forKey: .maximumGeometricErrorMeters)
+    }
 
     public init(from decoder: any Decoder) throws
     {
@@ -32,6 +46,7 @@ public struct EarthDownloadRequest: Codable, Equatable, Sendable
             center: values.decode(EarthGeographicOrigin.self, forKey: .center),
             widthMeters: values.decode(Double.self, forKey: .widthMeters),
             depthMeters: values.decode(Double.self, forKey: .depthMeters),
+            rotationDegrees: values.contains(.rotationDegrees) ? values.decode(Double.self, forKey: .rotationDegrees) : 0,
             maximumGeometricErrorMeters: values.decode(Double.self, forKey: .maximumGeometricErrorMeters)
         )
     }

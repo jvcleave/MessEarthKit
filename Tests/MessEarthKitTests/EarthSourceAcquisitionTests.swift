@@ -396,3 +396,32 @@ private func sourceAcquisitionRejectsUnsupportedWorkingSetsAndContainers(scenari
     let archive = try await EarthSourceArchive.open(directoryURL: directory)
     #expect(archive.state == .paused && archive.completedPayloadCount == 0)
 }
+
+@Test func rotatedRequestSelectsAlongTheDiagonalAndPreservesIdentity() throws
+{
+    let center = try EarthGeographicOrigin(latitude: 0, longitude: 0)
+    let request = try EarthDownloadRequest(center: center, widthMeters: 200, depthMeters: 20, rotationDegrees: 45)
+    let selection = EarthRegionSelection(request: request)
+    let world = simd_inverse(center.earthCenteredToLocal)
+    for south: Double in [55, -55]
+    {
+        let sphere = EarthTileset.BoundingVolume(box: nil, sphere: [55, 0, south, 1], region: nil)
+        let box = EarthTileset.BoundingVolume(box: [55, 0, south, 1, 0, 0, 0, 1, 0, 0, 0, 1], sphere: nil, region: nil)
+        let latitude = -south / 6335439
+        let region = EarthTileset.BoundingVolume(box: nil, sphere: nil, region: [0.0000085, latitude, 0.0000087, latitude + 1e-7, 0, 1])
+        for bounds in [sphere, box, region]
+        {
+            #expect(try selection.intersects(bounds: bounds, transform: world) == (south > 0))
+        }
+        let large = EarthRegionSelection(request: try EarthDownloadRequest(center: center, widthMeters: 8000, depthMeters: 20, rotationDegrees: 45))
+        #expect(try large.intersects(bounds: sphere, transform: world) == (south > 0))
+    }
+    let north = try EarthDownloadRequest(center: center, widthMeters: 200, depthMeters: 20)
+    #expect(request != north)
+    for value in [request, north]
+    {
+        let data = try JSONEncoder().encode(value)
+        #expect(try JSONDecoder().decode(EarthDownloadRequest.self, from: data) == value)
+    }
+    #expect(throws: EarthImportError.self) { try EarthDownloadRequest(center: center, rotationDegrees: .nan) }
+}

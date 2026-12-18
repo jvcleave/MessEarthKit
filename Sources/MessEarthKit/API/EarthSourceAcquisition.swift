@@ -9,7 +9,7 @@ public actor EarthSourceAcquisition
     private let access: EarthSourceAccess
     private let transport: EarthRequestTransport
     private let downloader: Downloader
-    private var isDownloading = false
+    private var isBusy = false
 
     public init(apiKey: String, requestObserver: EarthRequestObserver? = nil)
     {
@@ -26,6 +26,23 @@ public actor EarthSourceAcquisition
         self.downloader = downloader
     }
 
+    /// Inspect a single detail target using only tileset JSON. No archive is created.
+    public func checkAvailability(
+        request: EarthDownloadRequest,
+        maximumMetadataRequests: Int = 128,
+        progress: @escaping @Sendable (EarthCaptureProgress) -> Void = { _ in }
+    ) async throws -> EarthDetailAvailability
+    {
+        guard !isBusy else { throw EarthCaptureError.alreadyCapturing }
+        try Task.checkCancellation()
+        guard !access.apiKey.isEmpty else { throw EarthCaptureError.missingAPIKey }
+        guard maximumMetadataRequests > 0 else { throw EarthImportError.invalidContent("Enter a positive metadata request limit.") }
+        isBusy = true
+        defer { isBusy = false }
+        let scan = EarthAvailabilityScan(access: access, transport: transport, request: request, limit: maximumMetadataRequests, progress: progress)
+        return try await scan.run()
+    }
+
     /// A new job requires a new folder. Resume refreshes metadata from the root,
     /// then reuses completed files with matching source fingerprints and SHA-256.
     /// Incomplete files retry from byte zero; no HTTP range support is assumed.
@@ -36,11 +53,11 @@ public actor EarthSourceAcquisition
         progress: @escaping @Sendable (EarthCaptureProgress) -> Void = { _ in }
     ) async throws -> EarthSourceArchive
     {
-        guard !isDownloading else { throw EarthCaptureError.alreadyCapturing }
+        guard !isBusy else { throw EarthCaptureError.alreadyCapturing }
         try Task.checkCancellation()
         guard !access.apiKey.isEmpty else { throw EarthCaptureError.missingAPIKey }
-        isDownloading = true
-        defer { isDownloading = false }
+        isBusy = true
+        defer { isBusy = false }
         let index = try EarthAcquisitionIndex(directoryURL: directoryURL, creating: resuming ? nil : request)
         let lock = try EarthAcquisitionLock(files: index.files)
         defer { withExtendedLifetime(lock) {} }

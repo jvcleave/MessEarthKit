@@ -6,6 +6,7 @@ struct EarthRegionSelection
     let center: EarthGeographicOrigin
     let widthMeters: Double
     let depthMeters: Double
+    let rotationDegrees: Double
     let maximumGeometricErrorMeters: Double
 
     init(request: EarthCaptureRequest)
@@ -13,6 +14,7 @@ struct EarthRegionSelection
         center = request.center
         widthMeters = request.widthMeters
         depthMeters = request.depthMeters
+        rotationDegrees = request.rotationDegrees
         maximumGeometricErrorMeters = request.maximumGeometricErrorMeters
     }
 
@@ -21,7 +23,28 @@ struct EarthRegionSelection
         center = request.center
         widthMeters = request.widthMeters
         depthMeters = request.depthMeters
+        rotationDegrees = request.rotationDegrees
         maximumGeometricErrorMeters = request.maximumGeometricErrorMeters
+    }
+
+    // Local coordinates are east, up, south. Transform only the bounds
+    // into selection space, leaving tile and model placement untouched.
+    private var selectionAxes: simd_double4x4
+    {
+        let angle = rotationDegrees * .pi / 180
+        let c = cos(angle), s = sin(angle)
+        return simd_double4x4(columns: (
+            SIMD4(c, 0, -s, 0),
+            SIMD4(0, 1, 0, 0),
+            SIMD4(s, 0, c, 0),
+            SIMD4(0, 0, 0, 1)
+        ))
+    }
+
+    func contains(_ point: SIMD2<Double>) -> Bool
+    {
+        let local = selectionAxes * SIMD4(point.x, 0, point.y, 1)
+        return abs(local.x) <= widthMeters / 2 && abs(local.z) <= depthMeters / 2
     }
 
     func intersects(
@@ -34,9 +57,9 @@ struct EarthRegionSelection
             return try intersectsRegion(region)
         }
         if widthMeters > 5000 || depthMeters > 5000
-        { return try intersectsLargeFootprint(bounds: bounds, transform: transform) }
+        { return try intersectsRegion(surfaceEnvelope(bounds: bounds, transform: transform)) }
         let earthCenteredToLocal = center.earthCenteredToLocal
-        let local = earthCenteredToLocal * transform
+        let local = selectionAxes * (earthCenteredToLocal * transform)
         // East/South projection alone also overlaps tiles on the far side of
         // Earth. Cull bounds wholly behind the plane through Earth's center;
         // bounds crossing it still survive, including globe-sized root tiles.
@@ -74,6 +97,10 @@ struct EarthRegionSelection
         else { throw EarthImportError.invalidContent("Tile region bounds are invalid.") }
         let latitude = center.latitude * .pi / 180
         let longitude = center.longitude * .pi / 180
+        if rotationDegrees != 0
+        {
+            return intersectsRotatedRegion(region, latitude: latitude, longitude: longitude)
+        }
         // Conservative WGS84 surface envelope. Reaching either pole spans all
         // longitudes. Wrapping is explicit; dimensions are never clamped to 5 km.
         let latitudeRadius = depthMeters / 2 / 6300000 * 1.01
@@ -88,9 +115,44 @@ struct EarthRegionSelection
         return false
     }
 
+    /// Test the geographic box against both pairs of axes in the local
+    /// Mercator plane. This also handles the surface bounds of large tiles.
+    private func intersectsRotatedRegion(_ region: [Double], latitude: Double, longitude: Double) -> Bool
+    {
+        let angle = rotationDegrees * .pi / 180
+        let c = cos(angle), s = sin(angle)
+        let halfWidth = widthMeters / 2, halfDepth = depthMeters / 2
+        let eastExtent = abs(c) * halfWidth + abs(s) * halfDepth
+        let southExtent = abs(s) * halfWidth + abs(c) * halfDepth
+        let eccentricity = 6.6943799901413165e-3
+        let denominator = 1 - eccentricity * pow(sin(latitude), 2)
+        let eastScale = 6378137 * cos(latitude) / sqrt(denominator)
+        let southScale = eastScale * (1 - eccentricity) / denominator
+        // Near a pole no finite Mercator projection covers the footprint.
+        let radius = southExtent / 6300000 * 1.01
+        if abs(latitude) + radius >= .pi / 2
+        { return latitude + radius >= region[1] && latitude - radius <= region[3] }
+        let origin = asinh(tan(latitude))
+        let north = max(-southExtent, (origin - asinh(tan(region[3]))) * southScale)
+        let south = min(southExtent, (origin - asinh(tan(region[1]))) * southScale)
+        guard north <= south else { return false }
+        let east = region[2] < region[0] ? region[2] + 2 * .pi : region[2]
+        for shift in [-2 * Double.pi, 0, 2 * Double.pi]
+        {
+            let left = max(-eastExtent, (region[0] - longitude - shift) * eastScale)
+            let right = min(eastExtent, (east - longitude - shift) * eastScale)
+            guard left <= right else { continue }
+            let x = (left + right) / 2, y = (north + south) / 2
+            let dx = (right - left) / 2, dy = (south - north) / 2
+            if abs(c * x + s * y) <= halfWidth + abs(c) * dx + abs(s) * dy,
+               abs(-s * x + c * y) <= halfDepth + abs(s) * dx + abs(c) * dy { return true }
+        }
+        return false
+    }
+
     /// Large footprints need surface bounds rather than an orthographic local
     /// projection, which folds distant content onto the same rectangle.
-    private func intersectsLargeFootprint(bounds: EarthTileset.BoundingVolume, transform: simd_double4x4) throws -> Bool
+    func surfaceEnvelope(bounds: EarthTileset.BoundingVolume, transform: simd_double4x4) throws -> [Double]
     {
         let position: SIMD4<Double>
         let radius: Double
@@ -111,7 +173,7 @@ struct EarthRegionSelection
         else { throw EarthImportError.invalidContent("A tile needs supported bounding-volume data.") }
         let distance = simd_length(SIMD3(position.x, position.y, position.z))
         guard distance.isFinite, radius.isFinite else { throw EarthImportError.invalidContent("Non-finite transformed bounds.") }
-        if distance <= radius { return true }
+        if distance <= radius { return [-.pi, -.pi / 2, .pi, .pi / 2, 0, 0] }
         let angle = asin(min(1, radius / distance))
         let geocentricLatitude = asin(max(-1, min(1, position.z / distance)))
         let latitude = try EarthGeographicOrigin.makeOrigin(earthCenteredPosition: SIMD3(position.x, position.y, position.z)).latitude * .pi / 180
@@ -126,7 +188,7 @@ struct EarthRegionSelection
         { value > .pi ? value - 2 * .pi : value < -.pi ? value + 2 * .pi : value }
         let west = longitudeRadius >= .pi ? -.pi : wrap(longitude - longitudeRadius)
         let east = longitudeRadius >= .pi ? .pi : wrap(longitude + longitudeRadius)
-        return try intersectsRegion([west, south, east, north, 0, 0])
+        return [west, south, east, north, 0, 0]
     }
 
     /// Upper bound for geometric error under an arbitrary affine linear transform.

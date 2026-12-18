@@ -39,7 +39,8 @@ struct EarthAssetNeighborhood
         try EarthPreparedCollectionFiles.validateDestination(destination, outside: detail.directoryURL)
         let coarse = try EarthAssetColumn(collection: base, point: point)
         let fine = try EarthAssetColumn(collection: detail, point: point, parent: coarse.footprint)
-        guard coarse.request.widthMeters == fine.request.widthMeters, coarse.request.depthMeters == fine.request.depthMeters,
+        guard coarse.request.rotationDegrees == fine.request.rotationDegrees,
+              coarse.request.widthMeters == fine.request.widthMeters, coarse.request.depthMeters == fine.request.depthMeters,
               coarse.request.maximumGeometricErrorMeters > fine.request.maximumGeometricErrorMeters
         else { throw EarthAssetExportError.invalidSpatialProfile }
 

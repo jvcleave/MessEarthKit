@@ -71,7 +71,7 @@ struct EarthAssetColumn
         let index = try EarthAssetExporter.checkedIndex(collection)
         guard collection.coversEntireSource, let identity = try EarthPreparedCaptureInfo.read(files: index.files)?.info.identity,
               identity.request.center == collection.geographicOrigin,
-              abs(point.x) <= identity.request.widthMeters / 2, abs(point.y) <= identity.request.depthMeters / 2
+              EarthRegionSelection(request: identity.request).contains(point)
         else { throw EarthAssetExportError.invalidSpatialProfile }
         request = identity.request
         let transform = collection.geographicOrigin.earthCenteredToLocal

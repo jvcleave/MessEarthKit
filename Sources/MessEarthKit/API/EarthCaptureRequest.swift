@@ -5,6 +5,8 @@ public struct EarthCaptureRequest: Sendable
     public let center: EarthGeographicOrigin
     public let widthMeters: Double
     public let depthMeters: Double
+    /// Clockwise from north. Only the selection axes rotate.
+    public let rotationDegrees: Double
     public let maximumGeometricErrorMeters: Double
     /// Maximum uncached source requests, including JSON metadata and GLB payloads.
     public let maximumSourceRequests: Int
@@ -15,6 +17,7 @@ public struct EarthCaptureRequest: Sendable
         center: EarthGeographicOrigin,
         widthMeters: Double = 200,
         depthMeters: Double = 200,
+        rotationDegrees: Double = 0,
         maximumGeometricErrorMeters: Double = 4,
         maximumSourceRequests: Int = 512,
         maximumSelectedTiles: Int = 256
@@ -31,6 +34,8 @@ public struct EarthCaptureRequest: Sendable
         self.center = center
         self.widthMeters = widthMeters
         self.depthMeters = depthMeters
+        guard (0 ..< 360).contains(rotationDegrees) else { throw EarthImportError.invalidContent("Rotation must be at least 0 and less than 360 degrees.") }
+        self.rotationDegrees = rotationDegrees
         self.maximumGeometricErrorMeters = maximumGeometricErrorMeters
         self.maximumSourceRequests = maximumSourceRequests
         self.maximumSelectedTiles = maximumSelectedTiles
@@ -66,7 +71,7 @@ public enum EarthCaptureError: Error, LocalizedError, Sendable
             case .requestFailed(429): "Google Map Tiles quota or rate limit reached (HTTP 429). Check the project's Map Tiles quotas in Google Cloud. Changing the region or detail will not reset the quota."
             case let .requestFailed(code): code.map { "Tile service request failed (HTTP \($0))." } ?? "The tile service could not be reached."
             case .noCoverage: "No 3D tile content covers this region."
-            case .detailUnavailable: "The source does not provide the requested detail for part of this area. Increase the detail error or choose another area."
+            case .detailUnavailable: "The requested detail is unavailable for part of this area. Choose a lower detail level or adjust the area."
         }
     }
 }

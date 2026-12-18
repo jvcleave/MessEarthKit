@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0
+
+- Check detail availability using tileset metadata, inspect blocking regions
+  and verify fixed-angle crop suggestions without downloading models.
+
+- Support clockwise rectangular selection in download and capture requests.
+  Preserve the angle in request identity and keep local model axes unchanged.
+
 ## 1.2.1
 
 - Separate the macOS application and its tests from the Swift package.

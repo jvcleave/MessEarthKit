@@ -63,6 +63,7 @@ public struct EarthCapturePrecheck: Sendable
     {
         request.center.latitude == other.center.latitude && request.center.longitude == other.center.longitude
             && request.center.ellipsoidHeight == other.center.ellipsoidHeight
+            && request.rotationDegrees == other.rotationDegrees
             && request.widthMeters == other.widthMeters && request.depthMeters == other.depthMeters
             && request.maximumGeometricErrorMeters == other.maximumGeometricErrorMeters
     }
