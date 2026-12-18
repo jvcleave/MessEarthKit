@@ -93,7 +93,7 @@ struct EarthCityJobs
                     if !reservations.isEmpty, bytes > memoryBudget() - reservations.values.reduce(0, +) { break }
                     try checkRunning()
                     group.addTask
-                    {
+                    { @Sendable in
                         try await worker { .prepared(ordinal, try await prepare(model.id)) }
                     }
                     reservations[ordinal] = bytes
@@ -114,7 +114,7 @@ struct EarthCityJobs
                             let firstID = try ids.reserve(modelID: ready.modelID, count: ready.pieces.count)
                             let index = nextToWrite
                             group.addTask
-                            {
+                            { @Sendable in
                                 try await worker { .written(index, try await write(ready, firstID)) }
                             }
                             nextToWrite += 1
