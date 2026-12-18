@@ -138,14 +138,14 @@ actor EarthAvailabilityScan
         self.updates = updates
     }
 
-    func run() async throws -> EarthDetailAvailability
+    func run() async throws -> (EarthDetailAvailability, EarthTileset)
     {
         let root = try access.resourceURL(uri: "/v1/3dtiles/root.json", parent: URL(string: "https://tile.googleapis.com")!)
-        try await load(root, transform: matrix_identity_double4x4, refine: "REPLACE", depth: 0)
+        let tileset = try await load(root, transform: matrix_identity_double4x4, refine: "REPLACE", depth: 0)
         try Task.checkCancellation()
         try await publish(force: true)
         let result = try EarthDetailAvailability.evaluate(nodes, request: request)
-        return EarthDetailAvailability(request: request, metadataRequests: requests, regions: result.regions, status: result.status, nodes: nodes)
+        return (EarthDetailAvailability(request: request, metadataRequests: requests, regions: result.regions, status: result.status, nodes: nodes), tileset)
     }
 
     private func publish(force: Bool = false) async throws
@@ -161,7 +161,7 @@ actor EarthAvailabilityScan
         lastUpdate = .now
     }
 
-    private func load(_ url: URL, transform: simd_double4x4, refine: String, depth: Int) async throws
+    private func load(_ url: URL, transform: simd_double4x4, refine: String, depth: Int) async throws -> EarthTileset
     {
         let id = access.identity(url)
         guard depth < 64, active.insert(id).inserted else { throw EarthImportError.invalidContent("Source tilesets contain a cycle or excessive nesting.") }
@@ -188,6 +188,7 @@ actor EarthAvailabilityScan
         try Task.checkCancellation()
         let tileset = try EarthSourceMetadata.decode(data)
         try await visit(tileset.root, parent: url, transform: transform, refine: refine, depth: depth)
+        return tileset
     }
 
     private func visit(_ tile: EarthTileset.Tile, parent: URL, transform: simd_double4x4, refine: String, depth: Int) async throws
@@ -213,7 +214,7 @@ actor EarthAvailabilityScan
                 {
                     case "json":
                         if requests == limit, documents[access.identity(url)] == nil { nodes[index].checked = false }
-                        else { try await load(url, transform: world, refine: selected.refine, depth: depth + 1) }
+                        else { _ = try await load(url, transform: world, refine: selected.refine, depth: depth + 1) }
                     case "glb": placements += 1
                     default: throw EarthImportError.unsupportedContent("Source content must be a GLB or an explicit JSON tileset.")
                 }

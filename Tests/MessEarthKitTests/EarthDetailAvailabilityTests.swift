@@ -114,6 +114,8 @@ private func availabilityRequest(width: Double = 100, angle: Double = 0, error: 
     defer { try? FileManager.default.removeItem(at: folder) }
     let archive = try await service.download(request: crop, directoryURL: folder)
     #expect(archive.completedPayloadCount == updated.regions.count)
+    #expect(await fixture.recorded() == ["/v1/3dtiles/root.json", "/v1/3dtiles/nested.json", "/v1/3dtiles/nested.json"])
+    #expect(archive.sourceRequests == 1 + updated.regions.count)
 }
 
 @Test func detailAvailabilityCancellationReleasesSession() async throws

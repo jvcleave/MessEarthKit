@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Continue a recent availability check's session on the same acquisition
+  actor for one matching download or resume. Verified crops are eligible.
+  Request counters record the root once across both operations.
+
 - Traverse availability metadata automatically, report incremental regions
   and reuse repeated JSON documents within a scan. Explicit request budgets
   remain available to hosts that need them.

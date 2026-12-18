@@ -647,8 +647,11 @@ Use an authorized acquisition session to check a single download target.
 
 ```swift
 let report = try await acquisition.checkAvailability(request: region)
-if report.status == .detailUnavailable,
-   let suggestion = try report.suggestedCrop() {
+if report.status == .available {
+    let archive = try await acquisition.download(request: region, directoryURL: newFolder)
+    // Keep archive for local preparation.
+} else if report.status == .detailUnavailable,
+          let suggestion = try report.suggestedCrop() {
     let preview = try report.rechecking(suggestion)
     // Present the proposal for approval before changing the requested area.
 }
@@ -670,6 +673,23 @@ cancellation and use the returned snapshot for the final status.
 Cancellation, transport errors, invalid metadata and exceeding 100,000
 visited nodes throw.
 An acquisition actor accepts one scan or download at a time.
+
+Keep the same `EarthSourceAcquisition` actor from the check through the
+next download or resume. It holds one decoded root tileset in memory for
+up to five minutes from scan start, measured on a continuous clock. This
+continues the [Google 3D Tiles session](https://developers.google.com/maps/documentation/tile/create-renderer)
+without requesting the root again. The public report contains no session
+tokens. The check must pass for the transfer area, either directly or by
+local reevaluation at the same detail, including an approved crop.
+
+A new check discards the old root. Incomplete, uncovered, failed and
+cancelled checks leave no root to reuse. A transfer consumes the root once,
+including when interrupted. A different acquisition actor, an expired root
+or an incompatible selection uses the normal fresh-root path. Child JSON
+is requested again and all source and journal checks still apply. A failed
+child request follows normal interruption handling without an automatic
+retry. Request observers count the root during the check. The archive's
+`sourceRequests` counts only requests made during acquisition.
 
 A complete traversal reports no coverage when no GLB placements were selected.
 Available means the selection passes the detail rule. This cannot establish
@@ -712,7 +732,8 @@ are excluded. An OS lock prevents concurrent writers. Depth-first traversal keep
 one bounded metadata tree per active hierarchy level; the final manifest streams
 from journal rows.
 
-Resume reacquires metadata with fresh access and reuses SHA-256-validated payloads.
+Resume uses the checked root when eligible, otherwise it requests a fresh
+root. It revalidates the hierarchy and reuses SHA-256-validated payloads.
 Interrupted files restart from byte zero. Changed hierarchy or advertised source
 versions require a new archive, preserving earlier files. Unadvertised server
 changes at an identical URI cannot be inferred locally. Completed archives are

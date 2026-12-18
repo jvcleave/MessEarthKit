@@ -11,22 +11,40 @@ public actor EarthSourceAcquisition
     private let downloader: Downloader
     private var isBusy = false
 
+    // Only the acquisition that authenticated the scan can use its root.
+    // Child URIs may carry session tokens. Keep them out of the public report.
+    private struct CheckedRoot
+    {
+        let tileset: EarthTileset
+        let report: EarthDetailAvailability
+        let deadline: ContinuousClock.Instant
+    }
+
+    private var checkedRoot: CheckedRoot?
+    private var expiration: Task<Void, Never>?
+    private let now: @Sendable () -> ContinuousClock.Instant
+
     public init(apiKey: String, requestObserver: EarthRequestObserver? = nil)
     {
         access = EarthSourceAccess(apiKey: apiKey.trimmingCharacters(in: .whitespacesAndNewlines))
+        now = { .now }
         let client = EarthGoogleTileClient()
         transport = EarthRequestTransport(observer: requestObserver, loader: { try await client.load(url: $0, maximumBytes: $1) })
         downloader = { try await client.download(url: $0, to: $1) }
     }
 
-    init(apiKey: String, requestObserver: EarthRequestObserver? = nil, metadataLoader: @escaping EarthRequestTransport.Loader, downloader: @escaping Downloader)
+    init(apiKey: String, requestObserver: EarthRequestObserver? = nil, metadataLoader: @escaping EarthRequestTransport.Loader, downloader: @escaping Downloader, now: @escaping @Sendable () -> ContinuousClock.Instant = { .now })
     {
         access = EarthSourceAccess(apiKey: apiKey)
         transport = EarthRequestTransport(observer: requestObserver, loader: metadataLoader)
         self.downloader = downloader
+        self.now = now
     }
 
+    deinit { expiration?.cancel() }
+
     /// Inspect a single detail target using only tileset JSON. No archive is created.
+    /// Keep this actor for the matching download to continue the same session.
     public func checkAvailability(
         request: EarthDownloadRequest,
         maximumMetadataRequests: Int = .max,
@@ -57,15 +75,53 @@ public actor EarthSourceAcquisition
         guard !isBusy else { throw EarthCaptureError.alreadyCapturing }
         try Task.checkCancellation()
         guard !access.apiKey.isEmpty else { throw EarthCaptureError.missingAPIKey }
+        discardRoot()
         guard limit > 0 else { throw EarthImportError.invalidContent("Enter a positive metadata request limit.") }
         isBusy = true
         defer { isBusy = false }
+        let deadline = now().advanced(by: .seconds(300))
         let scan = EarthAvailabilityScan(access: access, transport: transport, request: request, limit: limit, progress: progress, updates: updates)
-        return try await scan.run()
+        let (report, tileset) = try await scan.run()
+        try Task.checkCancellation()
+        if now() < deadline, report.status == .available || report.status == .detailUnavailable
+        {
+            checkedRoot = CheckedRoot(tileset: tileset, report: report, deadline: deadline)
+            expiration = Task
+            { [weak self] in
+                do { try await Task.sleep(until: deadline, clock: .continuous) }
+                catch { return }
+                guard !Task.isCancelled else { return }
+                await self?.expireRoot(deadline)
+            }
+        }
+        return report
     }
 
-    /// A new job requires a new folder. Resume refreshes metadata from the root,
-    /// then reuses completed files with matching source fingerprints and SHA-256.
+    private func expireRoot(_ deadline: ContinuousClock.Instant)
+    {
+        if checkedRoot?.deadline == deadline { discardRoot() }
+    }
+
+    private func discardRoot()
+    {
+        expiration?.cancel()
+        expiration = nil
+        checkedRoot = nil
+    }
+
+    private func takeRoot(for request: EarthDownloadRequest) throws -> EarthTileset?
+    {
+        defer { discardRoot() }
+        guard let checkedRoot, now() < checkedRoot.deadline else { return nil }
+        let report = checkedRoot.report
+        let status = try report.request == request ? report.status : report.status(for: request)
+        guard status == .available, now() < checkedRoot.deadline else { return nil }
+        return checkedRoot.tileset
+    }
+
+    /// The next transfer on this actor can use the checked root for five minutes
+    /// from scan start, including a locally verified edit at the same detail.
+    /// Resume revalidates metadata and completed files against the journal.
     /// Incomplete files retry from byte zero; no HTTP range support is assumed.
     public func download(
         request: EarthDownloadRequest,
@@ -90,7 +146,7 @@ public actor EarthSourceAcquisition
         do
         {
             let root = try access.resourceURL(uri: "/v1/3dtiles/root.json", parent: URL(string: "https://tile.googleapis.com")!)
-            try await visitMetadata(url: root, parentTransform: matrix_identity_double4x4, inheritedRefine: "REPLACE", depth: 0, selection: EarthRegionSelection(request: request), index: index, state: &state, progress: progress)
+            try await visitMetadata(url: root, checked: takeRoot(for: request), parentTransform: matrix_identity_double4x4, inheritedRefine: "REPLACE", depth: 0, selection: EarthRegionSelection(request: request), index: index, state: &state, progress: progress)
             guard state.selectedTiles > 0 else { throw EarthCaptureError.noCoverage }
             try Task.checkCancellation()
             try EarthSourceMetadata.publishManifest(index: index, request: request)
@@ -111,18 +167,23 @@ public actor EarthSourceAcquisition
         }
     }
 
-    private func visitMetadata(url: URL, parentTransform: simd_double4x4, inheritedRefine: String, depth: Int, selection: EarthRegionSelection, index: EarthAcquisitionIndex, state: inout EarthAcquisitionTraversal, progress: @Sendable (EarthCaptureProgress) -> Void) async throws
+    private func visitMetadata(url: URL, checked: EarthTileset? = nil, parentTransform: simd_double4x4, inheritedRefine: String, depth: Int, selection: EarthRegionSelection, index: EarthAcquisitionIndex, state: inout EarthAcquisitionTraversal, progress: @Sendable (EarthCaptureProgress) -> Void) async throws
     {
         let id = access.identity(url)
         guard depth < 64, state.activeMetadata.insert(id).inserted else { throw EarthImportError.invalidContent("Source tilesets contain a cycle or excessive nesting.") }
         defer { state.activeMetadata.remove(id) }
         try Task.checkCancellation()
-        try index.requestStarted()
-        state.sourceRequests += 1
-        let data: Data
-        do { data = try await transport.load(url: url, maximumBytes: EarthSourceMetadata.maximumBytes) }
-        catch EarthImportError.limitExceeded { throw EarthAcquisitionError.metadataTooLarge }
-        let tileset = try EarthSourceMetadata.decode(data)
+        let tileset: EarthTileset
+        if let checked { tileset = checked }
+        else
+        {
+            try index.requestStarted()
+            state.sourceRequests += 1
+            let data: Data
+            do { data = try await transport.load(url: url, maximumBytes: EarthSourceMetadata.maximumBytes) }
+            catch EarthImportError.limitExceeded { throw EarthAcquisitionError.metadataTooLarge }
+            tileset = try EarthSourceMetadata.decode(data)
+        }
         try index.registerMetadata(id: id, data: EarthSourceMetadata.sanitized(tileset, parent: url, access: access))
         try await visit(tile: tileset.root, parentTransform: parentTransform, inheritedRefine: inheritedRefine, parentURL: url, depth: depth, selection: selection, index: index, state: &state, progress: progress)
     }

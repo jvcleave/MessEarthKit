@@ -1,6 +1,7 @@
 import Foundation
 @testable import MessEarthKit
 import simd
+import Synchronization
 import Testing
 
 private enum SourceInterruption: CaseIterable, Sendable { case http, cancellation, disk }
@@ -147,6 +148,92 @@ private func fixtureAcquisition(_ fixture: SourceFixture, key: String = "fixture
     EarthSourceAcquisition(apiKey: key, requestObserver: observer, metadataLoader: { try await fixture.load($0, maximumBytes: $1) }, downloader: { try await fixture.download($0, to: $1) })
 }
 
+private func verifyAccessRemoved(from directory: URL) throws
+{
+    let files = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.isRegularFileKey])!
+    while let file = files.nextObject() as? URL
+    {
+        if try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
+        {
+            let data = try Data(contentsOf: file)
+            for secret in ["fixture-key", "new-key", "fixture-session", "renewed-session", "tile.googleapis.com"]
+            { #expect(data.range(of: Data(secret.utf8)) == nil) }
+        }
+    }
+}
+
+@Test func sourceAcquisitionCheckedSessionContinuesOnce() async throws
+{
+    let parent = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let usage = EarthRequestUsageStore(fileURL: parent.appendingPathComponent("usage.sqlite"))
+    let fixture = try SourceFixture()
+    let acquisition = fixtureAcquisition(fixture, observer: { await usage.record($0) })
+    let request = try sourceRequest()
+    let check = try await acquisition.checkAvailability(request: request, updates: { _, _ in })
+    #expect(check.status == .available && check.metadataRequests == 2)
+    try await fixture.refreshAccess()
+    let folder = parent.appendingPathComponent("first")
+    _ = try await EarthSourceArchive.create(request: request, directoryURL: folder)
+    let archive = try await acquisition.download(request: request, directoryURL: folder, resuming: true)
+    #expect(archive.sourceRequests == 3 && archive.completedPayloadCount == 2)
+    try verifyAccessRemoved(from: folder)
+    let stats = await usage.snapshot()
+    #expect(stats.sessionRequests == 1 && stats.metadataRequests == 2 && stats.tileRequests == 2)
+    for url in await fixture.requests().dropFirst()
+    {
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: true)?.queryItems
+        #expect(query?.contains(.init(name: "session", value: "fixture-session")) == true)
+    }
+    let second = try await acquisition.download(request: request, directoryURL: parent.appendingPathComponent("second"))
+    #expect(second.sourceRequests == 4 && second.state == .downloaded)
+    #expect(await usage.snapshot().sessionRequests == 2)
+    let last = try #require(await fixture.requests().last)
+    #expect(last.query?.contains("renewed-session") == true)
+    await usage.close()
+}
+
+private enum SessionFallback: CaseIterable { case expired, differentDetail, incomplete, cancelledReplacement, differentKey }
+
+@Test(arguments: SessionFallback.allCases)
+private func sourceAcquisitionCheckedSessionFallsBack(reason: SessionFallback) async throws
+{
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let fixture = try SourceFixture()
+    let clock = Mutex(ContinuousClock.now)
+    let acquisition = EarthSourceAcquisition(
+        apiKey: "fixture-key",
+        metadataLoader: { try await fixture.load($0, maximumBytes: $1) },
+        downloader: { try await fixture.download($0, to: $1) },
+        now: { clock.withLock { $0 } }
+    )
+    let request = try sourceRequest()
+    let check = try await acquisition.checkAvailability(request: request, maximumMetadataRequests: reason == .incomplete ? 1 : .max)
+    #expect(check.status == (reason == .incomplete ? .incomplete : .available))
+    var transfer = acquisition
+    var target = request
+    switch reason
+    {
+        case .expired: clock.withLock { $0 = $0.advanced(by: .seconds(300)) }
+        case .differentDetail:
+            target = try EarthDownloadRequest(center: request.center, widthMeters: 20, depthMeters: 20, maximumGeometricErrorMeters: 1)
+        case .incomplete: break
+        case .cancelledReplacement:
+            await #expect(throws: CancellationError.self)
+            {
+                try await acquisition.checkAvailability(request: request, updates: { _, _ in throw CancellationError() })
+            }
+        case .differentKey: transfer = fixtureAcquisition(fixture, key: "new-key")
+    }
+    try await fixture.refreshAccess()
+    let archive = try await transfer.download(request: target, directoryURL: folder)
+    #expect(archive.state == .downloaded && archive.sourceRequests == 4)
+    let last = try #require(await fixture.requests().last)
+    #expect(last.query?.contains("renewed-session") == true)
+}
+
 @Test func sourceAcquisitionStreamsBeyondLegacyCeilings() async throws
 {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -221,16 +308,7 @@ private func sourceAcquisitionResumesCompletedFiles(interruption: SourceInterrup
         // meshes with this local minimum. Flattening must preserve all three.
         #expect(decoded.meshes.count == 6)
         #expect(simd_distance(decoded.bounds.minimum, SIMD3(-4, 0.5, -5)) < 0.001)
-        let files = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.isRegularFileKey])!
-        while let file = files.nextObject() as? URL
-        {
-            if try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
-            {
-                let data = try Data(contentsOf: file)
-                for secret in ["fixture-key", "new-key", "fixture-session", "renewed-session", "tile.googleapis.com"]
-                { #expect(data.range(of: Data(secret.utf8)) == nil) }
-            }
-        }
+        try verifyAccessRemoved(from: directory)
         let limit = EarthImportLimits(maximumVertices: 1)
         await #expect(throws: (any Error).self) { try await EarthCaptureImporter(limits: limit).prepareCollection(fileURL: #require(completed.rootSourceURL)) }
         try await verifyResumedSourceOfflineWorkflow(completed, parent: parent)
@@ -289,9 +367,12 @@ private func verifyResumedSourceOfflineWorkflow(_ archive: EarthSourceArchive, p
         { try await fixtureAcquisition(fixture).download(request: sourceRequest(), directoryURL: directory, resuming: true) }
         withExtendedLifetime(lock) {}
     }
+    let transfer = fixtureAcquisition(fixture)
+    _ = try await transfer.checkAvailability(request: sourceRequest())
     try await fixture.refreshAccess(changedVersion: true)
     await #expect(throws: EarthAcquisitionError.sourceChanged)
-    { try await fixtureAcquisition(fixture).download(request: sourceRequest(), directoryURL: directory, resuming: true) }
+    { try await transfer.download(request: sourceRequest(), directoryURL: directory, resuming: true) }
+    #expect(await fixture.requests().filter { $0.lastPathComponent == "root.json" }.count == 2)
     #expect(try await EarthSourceArchive.open(directoryURL: directory).completedPayloadCount == 1)
     #expect(await fixture.requests().filter { $0.pathExtension == "glb" }.count == 2)
 }
@@ -370,8 +451,7 @@ private func sourceAcquisitionRejectsUnsupportedWorkingSetsAndContainers(scenari
     let fixture = try SourceFixture()
     let acquisition = EarthSourceAcquisition(
         apiKey: "fixture",
-        metadataLoader:
-        { url, maximum in
+        metadataLoader: { url, maximum in
             switch scenario
             {
                 case .metadataBytes: return Data(repeating: 32, count: EarthSourceMetadata.maximumBytes + 1)
@@ -379,8 +459,7 @@ private func sourceAcquisitionRejectsUnsupportedWorkingSetsAndContainers(scenari
                 case .container: return try await fixture.load(url, maximumBytes: maximum)
             }
         },
-        downloader:
-        { _, output in
+        downloader: { _, output in
             try Data([1, 2, 3]).write(to: output)
             return 3
         }
