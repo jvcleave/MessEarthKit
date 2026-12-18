@@ -113,11 +113,21 @@ actor EarthAvailabilityScan
     private let selection: EarthRegionSelection
     private let limit: Int
     private let progress: @Sendable (EarthCaptureProgress) -> Void
+    private let updates: (@Sendable (Int, [EarthDetailRegion]) async throws -> Void)?
+    private var pending: [EarthDetailRegion] = []
+    private var lastUpdate = ContinuousClock.now
+    private var lastCount = 0
+    private var sentRegions = false
+    // Retain raw JSON only in this scan. Revisit every placement using its
+    // actual parent transform and refinement, including on cache hits.
+    private var documents: [String: Data] = [:]
+    private var insertionOrder: ArraySlice<String> = []
+    private var cachedBytes = 0
     private var active: Set<String> = []
     private var requests = 0
     private var nodes: [EarthAvailabilityNode] = []
 
-    init(access: EarthSourceAccess, transport: EarthRequestTransport, request: EarthDownloadRequest, limit: Int, progress: @escaping @Sendable (EarthCaptureProgress) -> Void)
+    init(access: EarthSourceAccess, transport: EarthRequestTransport, request: EarthDownloadRequest, limit: Int, progress: @escaping @Sendable (EarthCaptureProgress) -> Void, updates: (@Sendable (Int, [EarthDetailRegion]) async throws -> Void)?)
     {
         self.access = access
         self.transport = transport
@@ -125,6 +135,7 @@ actor EarthAvailabilityScan
         selection = EarthRegionSelection(request: request)
         self.limit = limit
         self.progress = progress
+        self.updates = updates
     }
 
     func run() async throws -> EarthDetailAvailability
@@ -132,8 +143,22 @@ actor EarthAvailabilityScan
         let root = try access.resourceURL(uri: "/v1/3dtiles/root.json", parent: URL(string: "https://tile.googleapis.com")!)
         try await load(root, transform: matrix_identity_double4x4, refine: "REPLACE", depth: 0)
         try Task.checkCancellation()
+        try await publish(force: true)
         let result = try EarthDetailAvailability.evaluate(nodes, request: request)
         return EarthDetailAvailability(request: request, metadataRequests: requests, regions: result.regions, status: result.status, nodes: nodes)
+    }
+
+    private func publish(force: Bool = false) async throws
+    {
+        guard let updates, requests != lastCount || !pending.isEmpty else { return }
+        guard force || (!sentRegions && !pending.isEmpty) || lastCount == 0 || pending.count >= 512 || lastUpdate.duration(to: .now) >= .milliseconds(120) else { return }
+        try Task.checkCancellation()
+        try await updates(requests, pending)
+        try Task.checkCancellation()
+        if !pending.isEmpty { sentRegions = true }
+        pending.removeAll(keepingCapacity: true)
+        lastCount = requests
+        lastUpdate = .now
     }
 
     private func load(_ url: URL, transform: simd_double4x4, refine: String, depth: Int) async throws
@@ -141,12 +166,26 @@ actor EarthAvailabilityScan
         let id = access.identity(url)
         guard depth < 64, active.insert(id).inserted else { throw EarthImportError.invalidContent("Source tilesets contain a cycle or excessive nesting.") }
         defer { active.remove(id) }
-        requests += 1
         let data: Data
-        do { data = try await transport.load(url: url, maximumBytes: EarthSourceMetadata.maximumBytes) }
-        catch EarthImportError.limitExceeded { throw EarthAcquisitionError.metadataTooLarge }
+        if let cached = documents[id] { data = cached }
+        else
+        {
+            try await publish()
+            requests += 1
+            do { data = try await transport.load(url: url, maximumBytes: EarthSourceMetadata.maximumBytes) }
+            catch EarthImportError.limitExceeded { throw EarthAcquisitionError.metadataTooLarge }
+            try Task.checkCancellation()
+            progress(.init(sourceRequests: requests, visitedTiles: nodes.count, downloadedTiles: 0, downloadedBytes: 0))
+            while cachedBytes + data.count > 64 * 1024 * 1024, let oldest = insertionOrder.popFirst()
+            {
+                cachedBytes -= documents.removeValue(forKey: oldest)?.count ?? 0
+            }
+            documents[id] = data
+            insertionOrder.append(id)
+            cachedBytes += data.count
+            try await publish()
+        }
         try Task.checkCancellation()
-        progress(.init(sourceRequests: requests, visitedTiles: nodes.count, downloadedTiles: 0, downloadedBytes: 0))
         let tileset = try EarthSourceMetadata.decode(data)
         try await visit(tileset.root, parent: url, transform: transform, refine: refine, depth: depth)
     }
@@ -173,7 +212,7 @@ actor EarthAvailabilityScan
                 switch url.pathExtension.lowercased()
                 {
                     case "json":
-                        if requests == limit { nodes[index].checked = false }
+                        if requests == limit, documents[access.identity(url)] == nil { nodes[index].checked = false }
                         else { try await load(url, transform: world, refine: selected.refine, depth: depth + 1) }
                     case "glb": placements += 1
                     default: throw EarthImportError.unsupportedContent("Source content must be a GLB or an explicit JSON tileset.")
@@ -186,7 +225,7 @@ actor EarthAvailabilityScan
             let box = try bounds.region ?? selection.surfaceEnvelope(bounds: bounds, transform: world)
             let error = tile.geometricError * selection.errorScale(transform: world)
             guard error.isFinite else { throw EarthImportError.invalidContent("Non-finite geometric error.") }
-            nodes[index].region = EarthDetailRegion(
+            let region = EarthDetailRegion(
                 west: box[0] * 180 / .pi,
                 south: box[1] * 180 / .pi,
                 east: box[2] * 180 / .pi,
@@ -195,6 +234,12 @@ actor EarthAvailabilityScan
                 blocksDetail: selected.needsDetail && selected.children.isEmpty,
                 placementCount: placements
             )
+            nodes[index].region = region
+            if updates != nil
+            {
+                pending.append(region)
+                try await publish()
+            }
         }
         if selected.descend
         {

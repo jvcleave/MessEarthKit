@@ -655,9 +655,20 @@ if report.status == .detailUnavailable,
 ```
 
 The scan uses the request observer and loads only JSON. It creates no archive.
-The default budget of 128 metadata requests includes the root. A skipped
-metadata branch makes the affected selection incomplete. Cancellation,
-transport errors, invalid metadata and exceeding 100,000 visited nodes throw.
+By default it follows all relevant branches without a request-count cutoff.
+Callers with an explicit usage policy can supply a positive
+`maximumMetadataRequests` including the root. Unloaded branches that need
+additional requests make the affected selection incomplete. Cache hits
+consume no requests. Each scan retains up to 64 MiB of JSON in memory,
+evicting oldest entries first. Each reference uses its own placement and
+refinement. The document cache ends with the scan.
+
+The `updates:` overload awaits ordered batches of newly discovered regions
+and a cumulative request count. A batch may contain only a count update.
+Region bounds can overlap. Discard provisional results on error or
+cancellation and use the returned snapshot for the final status.
+Cancellation, transport errors, invalid metadata and exceeding 100,000
+visited nodes throw.
 An acquisition actor accepts one scan or download at a time.
 
 A complete traversal reports no coverage when no GLB placements were selected.

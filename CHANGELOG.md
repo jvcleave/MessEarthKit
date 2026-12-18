@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Traverse availability metadata automatically, report incremental regions
+  and reuse repeated JSON documents within a scan. Explicit request budgets
+  remain available to hosts that need them.
+
 ## 1.3.0
 
 - Check detail availability using tileset metadata, inspect blocking regions

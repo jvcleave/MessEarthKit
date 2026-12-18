@@ -29,17 +29,38 @@ public actor EarthSourceAcquisition
     /// Inspect a single detail target using only tileset JSON. No archive is created.
     public func checkAvailability(
         request: EarthDownloadRequest,
-        maximumMetadataRequests: Int = 128,
+        maximumMetadataRequests: Int = .max,
         progress: @escaping @Sendable (EarthCaptureProgress) -> Void = { _ in }
+    ) async throws -> EarthDetailAvailability
+    {
+        try await inspect(request: request, limit: maximumMetadataRequests, progress: progress, updates: nil)
+    }
+
+    /// Receive ordered batches of new tile bounds and the cumulative JSON
+    /// request count. Only the returned snapshot establishes availability.
+    public func checkAvailability(
+        request: EarthDownloadRequest,
+        maximumMetadataRequests: Int = .max,
+        updates: @escaping @Sendable (Int, [EarthDetailRegion]) async throws -> Void
+    ) async throws -> EarthDetailAvailability
+    {
+        try await inspect(request: request, limit: maximumMetadataRequests, progress: { _ in }, updates: updates)
+    }
+
+    private func inspect(
+        request: EarthDownloadRequest,
+        limit: Int,
+        progress: @escaping @Sendable (EarthCaptureProgress) -> Void,
+        updates: (@Sendable (Int, [EarthDetailRegion]) async throws -> Void)?
     ) async throws -> EarthDetailAvailability
     {
         guard !isBusy else { throw EarthCaptureError.alreadyCapturing }
         try Task.checkCancellation()
         guard !access.apiKey.isEmpty else { throw EarthCaptureError.missingAPIKey }
-        guard maximumMetadataRequests > 0 else { throw EarthImportError.invalidContent("Enter a positive metadata request limit.") }
+        guard limit > 0 else { throw EarthImportError.invalidContent("Enter a positive metadata request limit.") }
         isBusy = true
         defer { isBusy = false }
-        let scan = EarthAvailabilityScan(access: access, transport: transport, request: request, limit: maximumMetadataRequests, progress: progress)
+        let scan = EarthAvailabilityScan(access: access, transport: transport, request: request, limit: limit, progress: progress, updates: updates)
         return try await scan.run()
     }
 

@@ -131,3 +131,74 @@ private func availabilityRequest(width: Double = 100, angle: Double = 0, error: 
     let result = try await service.checkAvailability(request: availabilityRequest())
     #expect(result.status == .detailUnavailable)
 }
+
+private actor AvailabilityTraversalFixture
+{
+    var loads = 0
+    var received = 0
+    var firstRegionAt: Int?
+    var lastCount = 0
+
+    func load(_ url: URL) throws -> Data
+    {
+        loads += 1
+        let bounds = #""boundingVolume":{"sphere":[6378137,0,0,100]},"geometricError":0"#
+        if url.lastPathComponent == "root.json"
+        {
+            // Reuse one document under a different translation after 128
+            // unique children. Both placements must survive deduplication.
+            let children = (0 ... 128).map
+            { index in
+                let offset = index == 128 ? 5 : 0
+                return "{\(bounds),\"transform\":[1,0,0,0,0,1,0,0,0,0,1,0,0,\(offset),0,1],\"content\":{\"uri\":\"\(index % 128).json\"}}"
+            }.joined(separator: ",")
+            return Data("{\"asset\":{\"version\":\"1.0\"},\"root\":{\(bounds),\"children\":[\(children)]}}".utf8)
+        }
+        guard url.pathExtension == "json" else { throw EarthCaptureError.requestFailed(404) }
+        return Data("{\"asset\":{\"version\":\"1.0\"},\"root\":{\(bounds),\"content\":{\"uri\":\"ok.glb\"}}}".utf8)
+    }
+
+    func record(_ count: Int, _ regions: [EarthDetailRegion])
+    {
+        if firstRegionAt == nil, !regions.isEmpty { firstRegionAt = loads }
+        #expect(count >= lastCount)
+        lastCount = count
+        received += regions.count
+    }
+}
+
+@Test func detailAvailabilityStreamsBeyond128AndReusesMetadata() async throws
+{
+    let fixture = AvailabilityTraversalFixture()
+    let service = EarthSourceAcquisition(apiKey: "fixture", metadataLoader: { url, _ in try await fixture.load(url) }, downloader: { _, _ in throw EarthCaptureError.requestFailed(404) })
+    let result = try await service.checkAvailability(request: availabilityRequest(), updates: { count, regions in
+        await fixture.record(count, regions)
+    })
+    #expect(result.status == .available)
+    #expect(result.metadataRequests == 129)
+    #expect(await fixture.loads == 129)
+    #expect(await fixture.firstRegionAt == 2)
+    #expect(await fixture.lastCount == 129)
+    #expect(await fixture.received == 129)
+    #expect(result.regions.count == 129)
+    #expect(result.regions.first?.west != result.regions.last?.west)
+    #expect(try result.rechecking(availabilityRequest(width: 30)).metadataRequests == 0)
+    let limited = try await service.checkAvailability(request: availabilityRequest(), maximumMetadataRequests: 129)
+    #expect(limited.status == .available)
+    #expect(limited.regions.count == 129)
+    #expect(await fixture.loads == 258)
+}
+
+@Test func detailAvailabilityStopsAtCancelledUpdate() async throws
+{
+    let fixture = AvailabilityTraversalFixture()
+    let service = EarthSourceAcquisition(apiKey: "fixture", metadataLoader: { url, _ in try await fixture.load(url) }, downloader: { _, _ in throw EarthCaptureError.requestFailed(404) })
+    let task = Task
+    {
+        try await service.checkAvailability(request: availabilityRequest(), updates: { _, regions in
+            if !regions.isEmpty { withUnsafeCurrentTask { $0?.cancel() } }
+        })
+    }
+    await #expect(throws: CancellationError.self) { try await task.value }
+    #expect(await fixture.loads == 2)
+}
