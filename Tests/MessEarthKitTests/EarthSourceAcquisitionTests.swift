@@ -504,3 +504,38 @@ private func sourceAcquisitionRejectsUnsupportedWorkingSetsAndContainers(scenari
     }
     #expect(throws: EarthImportError.self) { try EarthDownloadRequest(center: center, rotationDegrees: .nan) }
 }
+
+@Test func archiveSubsetPreservesSharedPayloadsAndRejectsCorruption() async throws
+{
+    let parent = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let fixture = try SourceFixture()
+    let original = try await fixtureAcquisition(fixture).download(request: sourceRequest(), directoryURL: parent.appendingPathComponent("original"))
+    let before = await fixture.requests()
+    let crop = try sourceRequest(width: 12)
+    let url = parent.appendingPathComponent("subset")
+    #expect(try await original.canExtract(crop))
+    let subset = try await original.extract(crop, directoryURL: url)
+    #expect(subset.sourceRequests == 0 && subset.state == .downloaded && subset.request == crop)
+    #expect(subset.selectedTileCount == 3 && subset.completedPayloadCount == 2)
+    #expect(await fixture.requests() == before)
+    let failed = parent.appendingPathComponent("failed")
+    let tiles = original.directoryURL.appendingPathComponent("tiles")
+    let first = try #require(FileManager.default.contentsOfDirectory(at: tiles, includingPropertiesForKeys: nil).first)
+    try Data([0]).write(to: first)
+    await #expect(throws: EarthAcquisitionError.sourceChanged) { try await original.extract(crop, directoryURL: failed) }
+    #expect(!FileManager.default.fileExists(atPath: failed.path))
+    let models = try await EarthModelPreparer().prepare(archive: subset, directoryURL: parent.appendingPathComponent("models"), profile: EarthPreparationProfile())
+    #expect(try await models.matchesSource(subset))
+}
+
+@Test func archiveSubsetChecksRotatedCornersDetailAndLongitudeWrap() throws
+{
+    let origin = try EarthGeographicOrigin(latitude: 0, longitude: 179.99999)
+    let source = try EarthDownloadRequest(center: origin, widthMeters: 100, depthMeters: 20, rotationDegrees: 45)
+    let across = try EarthGeographicOrigin(latitude: 0, longitude: -179.99999)
+    #expect(try source.containsSelection(EarthDownloadRequest(center: across, widthMeters: 50, depthMeters: 10, rotationDegrees: 45)))
+    #expect(try !source.containsSelection(EarthDownloadRequest(center: origin, widthMeters: 50, depthMeters: 10)))
+    #expect(try !source.containsSelection(EarthDownloadRequest(center: origin, widthMeters: 5, depthMeters: 5, maximumGeometricErrorMeters: 1)))
+}

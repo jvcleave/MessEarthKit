@@ -22,6 +22,7 @@ See [native dependencies](../ThirdParty/README.md) for provenance and recovery.
 | --- | --- |
 | Import a local tileset or GLB into CPU values | `EarthCaptureImporter` |
 | Download durable raw sources | `EarthSourceAcquisition` and `EarthSourceArchive` |
+| Reuse a contained area offline | `EarthSourceArchive.canExtract(_:)` and `extract(_:directoryURL:)` |
 | Prepare and page independently loadable models | `EarthModelPreparer` and `EarthPreparedCollection` |
 | Save a source/model folder | `EarthCaptureStore` |
 | Check and write a standalone combined GLB | `EarthGLBExporter` |
@@ -33,6 +34,17 @@ See [native dependencies](../ThirdParty/README.md) for provenance and recovery.
 Examples run in an asynchronous host context. Keys, observers and destination URLs
 are supplied by the host, which owns file authorization, rendering and retention.
 Keep source files accessible and unchanged until each operation completes.
+
+For a completed archive, `request.containsSelection(_:)` compares all four
+corners in the rotated parent map plane, including longitude wraparound.
+Both centers must be below 85° absolute latitude, with matching ellipsoid
+height and geometric error. `canExtract(_:)` also checks that at least one
+placement intersects. It reads no payloads. `extract(_:directoryURL:)`
+copies each selected GLB once, checks its size and hash, and writes each
+matching placement with its original Earth-centered transform. The result
+uses the requested center as its local origin. Boundary tiles remain whole.
+Supply a new directory outside the input archive. The completed archive is
+independent of its parent and has zero source requests.
 
 ### Import a local tileset or GLB
 

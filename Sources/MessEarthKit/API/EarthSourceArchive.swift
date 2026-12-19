@@ -1,4 +1,5 @@
 import Foundation
+import simd
 
 /// Source selection only. Downloading has no aggregate request, tile, byte,
 /// vertex or texture budget. Dimensions describe a conservative surface
@@ -25,6 +26,43 @@ public struct EarthDownloadRequest: Codable, Equatable, Sendable
         guard (0 ..< 360).contains(rotationDegrees) else { throw EarthImportError.invalidContent("Rotation must be at least 0 and less than 360 degrees.") }
         self.rotationDegrees = rotationDegrees
         self.maximumGeometricErrorMeters = maximumGeometricErrorMeters
+    }
+
+    /// Compares all four corners in the parent rectangle's rotated WGS84
+    /// Mercator plane. Longitude wraps around the parent's central meridian.
+    public func containsSelection(_ candidate: EarthDownloadRequest) -> Bool
+    {
+        guard maximumGeometricErrorMeters == candidate.maximumGeometricErrorMeters,
+              abs(center.latitude) < 85, abs(candidate.center.latitude) < 85,
+              center.ellipsoidHeight == candidate.center.ellipsoidHeight else { return false }
+        func scale(_ latitude: Double) -> SIMD2<Double>
+        {
+            let e2 = 6.6943799901413165e-3
+            let d = 1 - e2 * pow(sin(latitude), 2)
+            let east = 6378137 * cos(latitude) / sqrt(d)
+            return SIMD2(east, east * (1 - e2) / d)
+        }
+
+        let latitude = center.latitude * .pi / 180
+        let childLatitude = candidate.center.latitude * .pi / 180
+        let parentScale = scale(latitude)
+        let childScale = scale(childLatitude)
+        let delta = (candidate.center.longitude - center.longitude).remainder(dividingBy: 360)
+        let offset = SIMD2(delta * .pi / 180, asinh(tan(latitude)) - asinh(tan(childLatitude)))
+        let childAngle = candidate.rotationDegrees * .pi / 180
+        let x = SIMD2(cos(childAngle), sin(childAngle)) * (candidate.widthMeters / 2) / childScale
+        let y = SIMD2(-sin(childAngle), cos(childAngle)) * (candidate.depthMeters / 2) / childScale
+        let angle = rotationDegrees * .pi / 180
+        let right = SIMD2(cos(angle), sin(angle))
+        let down = SIMD2(-sin(angle), cos(angle))
+        for corner in [offset + x + y, offset + x - y, offset - x + y, offset - x - y]
+        {
+            let point = corner * parentScale
+            guard abs(corner.x) < .pi,
+                  abs(simd_dot(point, right)) <= widthMeters / 2 + 1e-7,
+                  abs(simd_dot(point, down)) <= depthMeters / 2 + 1e-7 else { return false }
+        }
+        return true
     }
 
     private enum CodingKeys: String, CodingKey { case center, widthMeters, depthMeters, rotationDegrees, maximumGeometricErrorMeters }
@@ -84,6 +122,104 @@ public struct EarthSourceArchive: Sendable
     public static func open(directoryURL: URL) async throws -> Self
     {
         try EarthAcquisitionIndex(directoryURL: directoryURL, creating: nil, readOnly: true).snapshot()
+    }
+
+    /// Checks for local coverage without reading payloads or creating files.
+    public func canExtract(_ candidate: EarthDownloadRequest) async throws -> Bool
+    {
+        guard state == .downloaded, request.containsSelection(candidate) else { return false }
+        let source = try verifiedSource()
+        let selection = EarthRegionSelection(request: candidate)
+        enum Match: Error { case found }
+        do
+        {
+            try source.forEachPlacement
+            { data in
+                try Task.checkCancellation()
+                if try Self.intersectingTile(data, selection: selection) != nil { throw Match.found }
+            }
+        }
+        catch Match.found { return true }
+        return false
+    }
+
+    /// Produces an independently owned, complete archive. The original GLBs
+    /// and Earth-centered placement transforms are retained without clipping.
+    public func extract(_ candidate: EarthDownloadRequest, directoryURL destination: URL) async throws -> Self
+    {
+        try Task.checkCancellation()
+        guard state == .downloaded, request.containsSelection(candidate) else { throw EarthAcquisitionError.invalidArchive }
+        try EarthPreparedCollectionFiles.validateDestination(destination, outside: directoryURL)
+        let source = try verifiedSource()
+        let selection = EarthRegionSelection(request: candidate)
+        let parent = destination.deletingLastPathComponent()
+        let temporary = parent.appendingPathComponent(".subset-" + UUID().uuidString, isDirectory: true)
+        do { try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: false) }
+        catch { throw EarthAcquisitionError.storage }
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let staging = temporary.appendingPathComponent("archive", isDirectory: true)
+        do
+        {
+            let index = try EarthAcquisitionIndex(directoryURL: staging, creating: candidate)
+            let run = try index.begin(request: candidate)
+            var ordinal = 0
+            try source.forEachPlacement
+            { data in
+                try Task.checkCancellation()
+                try autoreleasepool
+                {
+                    guard let tile = try Self.intersectingTile(data, selection: selection),
+                          let path = tile.content?.uri else { return }
+                    let id = String(path.dropFirst(6).dropLast(4))
+                    if try index.payload(id) == nil
+                    {
+                        guard let saved = try source.payload(id), saved.completed else { throw EarthAcquisitionError.invalidArchive }
+                        let input = try source.files.checked(path, regularFile: true)
+                        let output = try index.files.checked(path)
+                        do { try FileManager.default.copyItem(at: input, to: output) }
+                        catch { throw EarthAcquisitionError.storage }
+                        let integrity = try index.files.integrity(index.files.checked(path, regularFile: true))
+                        guard saved.bytes == integrity.bytes, saved.hash == integrity.hash else { throw EarthAcquisitionError.sourceChanged }
+                        try index.pending(id)
+                        try index.stage(id, bytes: saved.bytes, hash: saved.hash)
+                        try index.complete(id, run: run)
+                    }
+                    try index.place(tile: tile, run: run, ordinal: ordinal)
+                    ordinal += 1
+                }
+            }
+            guard ordinal > 0 else { throw EarthCaptureError.noCoverage }
+            try EarthSourceMetadata.publishManifest(index: index, request: candidate)
+            try index.finish(state: .downloaded)
+        }
+        try Task.checkCancellation()
+        do { try FileManager.default.moveItem(at: staging, to: destination) }
+        catch { throw EarthAcquisitionError.storage }
+        do { return try await Self.open(directoryURL: destination) }
+        catch
+        {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+    }
+
+    private func verifiedSource() throws -> EarthAcquisitionIndex
+    {
+        let index = try EarthAcquisitionIndex(directoryURL: directoryURL, creating: nil, readOnly: true)
+        let current = try index.snapshot()
+        guard current.state == .downloaded, current.request == request, current.selectedTileCount == selectedTileCount,
+              current.completedPayloadCount == completedPayloadCount else { throw EarthAcquisitionError.sourceChanged }
+        return index
+    }
+
+    private static func intersectingTile(_ data: Data, selection: EarthRegionSelection) throws -> EarthTileset.Tile?
+    {
+        let tile = try JSONDecoder().decode(EarthTileset.Tile.self, from: data)
+        guard let uri = tile.content?.uri, uri.hasPrefix("tiles/"), uri.hasSuffix(".glb"), uri.utf8.count == 74,
+              uri.dropFirst(6).dropLast(4).allSatisfy({ $0.isASCII && $0.isHexDigit }),
+              tile.contents == nil, (tile.children ?? []).isEmpty, tile.geometricError == 0 else { throw EarthAcquisitionError.invalidArchive }
+        let match = try EarthSourceTileSelection(tile: tile, parentTransform: matrix_identity_double4x4, inheritedRefine: "REPLACE", selection: selection)
+        return match == nil ? nil : tile
     }
 
     /// Completed-manifest identity used by prepared collections. For recovery,

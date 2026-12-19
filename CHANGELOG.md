@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.4.0
+
+- Extract a smaller area from a completed source archive offline, retaining
+  intersecting whole tiles at the original detail and placement.
 
 - Continue a recent availability check's session on the same acquisition
   actor for one matching download or resume. Verified crops are eligible.
@@ -9,6 +12,8 @@
 - Traverse availability metadata automatically, report incremental regions
   and reuse repeated JSON documents within a scan. Explicit request budgets
   remain available to hosts that need them.
+
+- Restore Swift 6.2 compatibility for parallel city export tasks.
 
 ## 1.3.0
 
