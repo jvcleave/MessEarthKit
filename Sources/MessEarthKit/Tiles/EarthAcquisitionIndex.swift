@@ -39,6 +39,7 @@ final class EarthAcquisitionIndex
             try execute("CREATE TABLE metadata (id TEXT PRIMARY KEY, hash TEXT NOT NULL)")
             try execute("CREATE TABLE payloads (id TEXT PRIMARY KEY, bytes INTEGER NOT NULL DEFAULT 0, hash TEXT NOT NULL DEFAULT '', completed INTEGER NOT NULL DEFAULT 0, validated_run INTEGER NOT NULL DEFAULT 0)")
             try execute("CREATE TABLE placements (run INTEGER NOT NULL, ordinal INTEGER NOT NULL, tile TEXT NOT NULL, PRIMARY KEY(run,ordinal))")
+            if request.detailPolicy != .strict { try execute("CREATE TABLE detail_exceptions (tile TEXT NOT NULL)") }
             let encoded = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
             try statement("INSERT INTO job(id,version,request,state) VALUES(1,1,?,'paused')")
             { query in try bind(encoded, query, 1); try done(query) }
@@ -62,6 +63,7 @@ final class EarthAcquisitionIndex
         do
         {
             try execute("DELETE FROM placements")
+            if request.detailPolicy != .strict { try execute("DELETE FROM detail_exceptions") }
             try execute("UPDATE job SET run=run+1,state='downloading',issue=NULL WHERE id=1")
             let run = try scalar("SELECT run FROM job WHERE id=1")
             try execute("COMMIT")
@@ -88,6 +90,7 @@ final class EarthAcquisitionIndex
                 request: request,
                 state: state,
                 completedPayloadCount: count,
+                detailExceptionCount: request.detailPolicy == .strict ? 0 : try scalar("SELECT COUNT(*) FROM detail_exceptions"),
                 selectedTileCount: placements,
                 sourceRequests: Int(sqlite3_column_int64(query, 3)),
                 downloadedBytes: bytes,
@@ -151,9 +154,26 @@ final class EarthAcquisitionIndex
         { query in try bind(run, query, 1); try bind(ordinal, query, 2); try bind(String(decoding: data, as: UTF8.self), query, 3); try done(query) }
     }
 
+    func recordDetailException(_ tile: EarthTileset.Tile) throws
+    {
+        let data = try JSONEncoder().encode(tile)
+        try statement("INSERT INTO detail_exceptions(tile) VALUES(?)")
+        { query in try bind(String(decoding: data, as: UTF8.self), query, 1); try done(query) }
+    }
+
+    func forEachDetailException(_ visit: (Data) throws -> Void) throws
+    {
+        try readTiles("SELECT tile FROM detail_exceptions", visit)
+    }
+
     func forEachPlacement(_ visit: (Data) throws -> Void) throws
     {
-        try statement("SELECT tile FROM placements WHERE run=(SELECT run FROM job WHERE id=1) ORDER BY ordinal")
+        try readTiles("SELECT tile FROM placements WHERE run=(SELECT run FROM job WHERE id=1) ORDER BY ordinal", visit)
+    }
+
+    private func readTiles(_ sql: String, _ visit: (Data) throws -> Void) throws
+    {
+        try statement(sql)
         { query in
             while true
             {

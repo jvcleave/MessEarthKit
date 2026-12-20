@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.0
+
+- Added explicit Allow Gaps and Best Available detail policies for source
+  acquisition. The source journal pins the policy and counts terminal
+  placements skipped or retained at lower detail. Strict requests keep
+  their existing encoding and behavior.
+
 ## 1.4.1
 
 - Reuse the checked root for one matching download or resume for up to

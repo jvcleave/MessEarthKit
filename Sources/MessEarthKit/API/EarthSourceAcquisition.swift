@@ -114,8 +114,9 @@ public actor EarthSourceAcquisition
         defer { discardRoot() }
         guard let checkedRoot, now() < checkedRoot.deadline else { return nil }
         let report = checkedRoot.report
-        let status = try report.request == request ? report.status : report.status(for: request)
-        guard status == .available, now() < checkedRoot.deadline else { return nil }
+        guard report.request.maximumGeometricErrorMeters == request.maximumGeometricErrorMeters else { return nil }
+        let local = try report.request == request ? report : report.rechecking(request)
+        guard local.supports(request.detailPolicy), now() < checkedRoot.deadline else { return nil }
         return checkedRoot.tileset
     }
 
@@ -142,12 +143,13 @@ public actor EarthSourceAcquisition
         guard previous.request == request else { throw EarthAcquisitionError.invalidArchive }
         if previous.state == .downloaded { return previous }
         let run = try index.begin(request: request)
-        var state = EarthAcquisitionTraversal(run: run, sourceRequests: previous.sourceRequests, downloadedTiles: previous.completedPayloadCount, downloadedBytes: previous.downloadedBytes)
+        var state = EarthAcquisitionTraversal(policy: request.detailPolicy, run: run, sourceRequests: previous.sourceRequests, downloadedTiles: previous.completedPayloadCount, downloadedBytes: previous.downloadedBytes)
         do
         {
             let root = try access.resourceURL(uri: "/v1/3dtiles/root.json", parent: URL(string: "https://tile.googleapis.com")!)
             try await visitMetadata(url: root, checked: takeRoot(for: request), parentTransform: matrix_identity_double4x4, inheritedRefine: "REPLACE", depth: 0, selection: EarthRegionSelection(request: request), index: index, state: &state, progress: progress)
             guard state.selectedTiles > 0 else { throw EarthCaptureError.noCoverage }
+            if state.skippedDetail, !state.hasTargetDetail { throw EarthCaptureError.detailUnavailable }
             try Task.checkCancellation()
             try EarthSourceMetadata.publishManifest(index: index, request: request)
             try index.finish(state: .downloaded)
@@ -204,11 +206,17 @@ public actor EarthSourceAcquisition
                     case "json":
                         try await visitMetadata(url: url, parentTransform: selected.transform, inheritedRefine: selected.refine, depth: depth + 1, selection: selection, index: index, state: &state, progress: progress)
                     case "glb":
-                        if selected.needsDetail, selected.children.isEmpty { throw EarthCaptureError.detailUnavailable }
                         let path = "tiles/\(access.identity(url)).glb"
                         let transform = selected.transform
                         let columns = [transform.columns.0, transform.columns.1, transform.columns.2, transform.columns.3]
                         let placement = EarthTileset.Tile(boundingVolume: tile.boundingVolume, geometricError: 0, transform: columns.flatMap { [$0.x, $0.y, $0.z, $0.w] }, refine: "REPLACE", content: .init(uri: path), contents: nil, children: nil, implicitTiling: nil)
+                        if selected.needsDetail, selected.children.isEmpty
+                        {
+                            guard state.policy != .strict else { throw EarthCaptureError.detailUnavailable }
+                            try index.recordDetailException(placement)
+                            if state.policy == .allowGaps { state.skippedDetail = true; continue }
+                        }
+                        if !selected.needsDetail { state.hasTargetDetail = true }
                         try index.place(tile: placement, run: state.run, ordinal: state.selectedTiles)
                         state.selectedTiles += 1
                         try await acquirePayload(url: url, index: index, state: &state)
@@ -270,12 +278,15 @@ public actor EarthSourceAcquisition
 
 private struct EarthAcquisitionTraversal
 {
+    let policy: EarthDetailPolicy
     let run: Int
     var sourceRequests: Int
     var downloadedTiles: Int
     var downloadedBytes: Int
     var visitedTiles = 0
     var selectedTiles = 0
+    var hasTargetDetail = false
+    var skippedDetail = false
     var activeMetadata: Set<String> = []
     var lastProgress = ContinuousClock.now
 }

@@ -1,6 +1,12 @@
 import Foundation
 import simd
 
+/// Behavior at a terminal source placement below the requested detail.
+public enum EarthDetailPolicy: String, Codable, Sendable, CaseIterable
+{
+    case strict, allowGaps, bestAvailable
+}
+
 /// Source selection only. Downloading has no aggregate request, tile, byte,
 /// vertex or texture budget. Dimensions describe a conservative surface
 /// footprint; source tiles intersecting its edges are retained whole.
@@ -12,8 +18,9 @@ public struct EarthDownloadRequest: Codable, Equatable, Sendable
     /// Clockwise from north. Only the selection axes rotate.
     public let rotationDegrees: Double
     public let maximumGeometricErrorMeters: Double
+    public let detailPolicy: EarthDetailPolicy
 
-    public init(center: EarthGeographicOrigin, widthMeters: Double = 200, depthMeters: Double = 200, rotationDegrees: Double = 0, maximumGeometricErrorMeters: Double = 4) throws
+    public init(center: EarthGeographicOrigin, widthMeters: Double = 200, depthMeters: Double = 200, rotationDegrees: Double = 0, maximumGeometricErrorMeters: Double = 4, detailPolicy: EarthDetailPolicy = .strict) throws
     {
         guard widthMeters.isFinite, depthMeters.isFinite, maximumGeometricErrorMeters.isFinite,
               widthMeters > 0, widthMeters <= 2 * .pi * 6378137,
@@ -26,13 +33,14 @@ public struct EarthDownloadRequest: Codable, Equatable, Sendable
         guard (0 ..< 360).contains(rotationDegrees) else { throw EarthImportError.invalidContent("Rotation must be at least 0 and less than 360 degrees.") }
         self.rotationDegrees = rotationDegrees
         self.maximumGeometricErrorMeters = maximumGeometricErrorMeters
+        self.detailPolicy = detailPolicy
     }
 
     /// Compares all four corners in the parent rectangle's rotated WGS84
     /// Mercator plane. Longitude wraps around the parent's central meridian.
     public func containsSelection(_ candidate: EarthDownloadRequest) -> Bool
     {
-        guard maximumGeometricErrorMeters == candidate.maximumGeometricErrorMeters,
+        guard detailPolicy == candidate.detailPolicy, maximumGeometricErrorMeters == candidate.maximumGeometricErrorMeters,
               abs(center.latitude) < 85, abs(candidate.center.latitude) < 85,
               center.ellipsoidHeight == candidate.center.ellipsoidHeight else { return false }
         func scale(_ latitude: Double) -> SIMD2<Double>
@@ -65,7 +73,13 @@ public struct EarthDownloadRequest: Codable, Equatable, Sendable
         return true
     }
 
-    private enum CodingKeys: String, CodingKey { case center, widthMeters, depthMeters, rotationDegrees, maximumGeometricErrorMeters }
+    private enum CodingKeys: String, CodingKey { case center, widthMeters, depthMeters, rotationDegrees, maximumGeometricErrorMeters, partialDetail }
+
+    private struct PartialDetail: Codable
+    {
+        let target: Double
+        let policy: EarthDetailPolicy
+    }
 
     public func encode(to encoder: any Encoder) throws
     {
@@ -74,18 +88,25 @@ public struct EarthDownloadRequest: Codable, Equatable, Sendable
         try values.encode(widthMeters, forKey: .widthMeters)
         try values.encode(depthMeters, forKey: .depthMeters)
         if rotationDegrees != 0 { try values.encode(rotationDegrees, forKey: .rotationDegrees) }
-        try values.encode(maximumGeometricErrorMeters, forKey: .maximumGeometricErrorMeters)
+        // Older strict-only readers must reject partial archives instead of
+        // silently treating their missing or coarser data as meeting the target.
+        if detailPolicy == .strict { try values.encode(maximumGeometricErrorMeters, forKey: .maximumGeometricErrorMeters) }
+        else { try values.encode(PartialDetail(target: maximumGeometricErrorMeters, policy: detailPolicy), forKey: .partialDetail) }
     }
 
     public init(from decoder: any Decoder) throws
     {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        let partial = values.contains(.partialDetail) ? try values.decode(PartialDetail.self, forKey: .partialDetail) : nil
+        guard partial == nil || (!values.contains(.maximumGeometricErrorMeters) && partial?.policy != .strict)
+        else { throw EarthAcquisitionError.invalidArchive }
         try self.init(
             center: values.decode(EarthGeographicOrigin.self, forKey: .center),
             widthMeters: values.decode(Double.self, forKey: .widthMeters),
             depthMeters: values.decode(Double.self, forKey: .depthMeters),
             rotationDegrees: values.contains(.rotationDegrees) ? values.decode(Double.self, forKey: .rotationDegrees) : 0,
-            maximumGeometricErrorMeters: values.decode(Double.self, forKey: .maximumGeometricErrorMeters)
+            maximumGeometricErrorMeters: partial?.target ?? values.decode(Double.self, forKey: .maximumGeometricErrorMeters),
+            detailPolicy: partial?.policy ?? .strict
         )
     }
 }
@@ -100,6 +121,8 @@ public struct EarthSourceArchive: Sendable
     public let request: EarthDownloadRequest
     public let state: State
     public let completedPayloadCount: Int
+    /// Terminal placements skipped by allowGaps or retained at coarser detail by bestAvailable.
+    public let detailExceptionCount: Int
     /// Discovered placements; a lower bound until acquisition completes.
     public let selectedTileCount: Int
     /// Job attempts across resumes, separate from the clearable usage ledger.
@@ -188,6 +211,15 @@ public struct EarthSourceArchive: Sendable
                     ordinal += 1
                 }
             }
+            if request.detailPolicy != .strict
+            {
+                try source.forEachDetailException
+                { data in
+                    try Task.checkCancellation()
+                    if let tile = try Self.intersectingTile(data, selection: selection)
+                    { try index.recordDetailException(tile) }
+                }
+            }
             guard ordinal > 0 else { throw EarthCaptureError.noCoverage }
             try EarthSourceMetadata.publishManifest(index: index, request: candidate)
             try index.finish(state: .downloaded)
@@ -208,7 +240,7 @@ public struct EarthSourceArchive: Sendable
         let index = try EarthAcquisitionIndex(directoryURL: directoryURL, creating: nil, readOnly: true)
         let current = try index.snapshot()
         guard current.state == .downloaded, current.request == request, current.selectedTileCount == selectedTileCount,
-              current.completedPayloadCount == completedPayloadCount else { throw EarthAcquisitionError.sourceChanged }
+              current.detailExceptionCount == detailExceptionCount, current.completedPayloadCount == completedPayloadCount else { throw EarthAcquisitionError.sourceChanged }
         return index
     }
 

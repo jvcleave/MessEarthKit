@@ -653,6 +653,38 @@ axes. Geographic regions and large surface bounds use the rotated footprint
 in a Mercator plane scaled at the center, with conservative coverage near
 poles. Model axes, origin, raw payloads and placement stay unchanged.
 
+### Missing detail during raw acquisition
+
+`EarthDownloadRequest.detailPolicy` defaults to `.strict`. Always scan at
+the desired geometric error. `EarthDetailAvailability.status` describes this
+target even when the request permits exceptions. Use `report.supports(_:)`
+to decide which choices to offer after the scan. Require explicit consent
+before choosing either partial policy.
+
+- `.allowGaps` omits terminal GLB placements above the target error. It
+  requires usable target detail when blockers are present.
+- `.bestAvailable` retains those terminal placements at their native detail.
+  It cannot fill areas with no source content.
+
+Both policies preserve ADD content and the normal REPLACE traversal, source
+coordinates and original GLBs. Empty selections, incomplete evidence, access
+failures and corrupt payloads remain errors. A partial request can continue
+the checked root at the same target when the scan supports that policy.
+
+The journal records each exception by sanitized placement, including its
+bounds and transform. `EarthSourceArchive.detailExceptionCount` counts those
+placements in the current traversal. A resume recomputes exceptions. A
+subset filters the ledger to intersecting bounds. The same policy is
+required for resume and extraction. A complete archive may intentionally
+contain gaps. Its completion state describes the transfer.
+
+Strict requests retain their original wire format. Partial requests
+encode `partialDetail` with `target` and `policy` in place of
+`maximumGeometricErrorMeters`. Strict-only readers reject these requests.
+The flattened source manifest includes the policy and exception count in
+its extras. A host should retain the chosen policy alongside exported
+assets because downstream viewers need not display capture metadata.
+
 ### Metadata-only availability
 
 Use an authorized acquisition session to check a single download target.
@@ -691,7 +723,7 @@ next download or resume. It holds one decoded root tileset in memory for
 up to three hours from scan start, measured on a continuous clock. This
 continues the [Google 3D Tiles session](https://developers.google.com/maps/documentation/tile/create-renderer)
 without requesting the root again. The public report contains no session
-tokens. The check must pass for the transfer area, either directly or by
+tokens. The check must support the chosen policy for the transfer area, directly or by
 local reevaluation at the same detail, including an approved crop.
 
 A new check discards the old root. Incomplete, uncovered, failed and
@@ -1003,8 +1035,8 @@ Offline import/preparation supports:
 | Source preservation | Original GLB/JSON bytes, relative paths and attribution are retained; remote manifests are sanitized as described above. |
 
 Local import reads hierarchy leaf content. Remote acquisition intersects the
-footprint and descends until the geometric-error target is met; unavailable
-detail fails explicitly. The host renderer controls lighting for lit materials.
+footprint and descends toward the geometric-error target. Strict requests
+fail on unavailable detail. See [missing detail](#missing-detail-during-raw-acquisition). The host renderer controls lighting for lit materials.
 
 Hosts can decode an `EarthTexture` with
 `decodedRGBA8(maximumDecodedBytes:)` on their worker. It returns top-left,

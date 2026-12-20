@@ -28,6 +28,24 @@ public struct EarthDetailAvailability: Sendable
     public let status: EarthDetailStatus
     fileprivate let nodes: [EarthAvailabilityNode]
 
+    /// The report always describes the requested target, including when a
+    /// host explicitly permits exceptions during acquisition.
+    public func supports(_ policy: EarthDetailPolicy) -> Bool
+    {
+        switch status
+        {
+            case .available: true
+            case .noCoverage, .incomplete: false
+            case .detailUnavailable:
+                switch policy
+                {
+                    case .strict: false
+                    case .allowGaps: regions.contains { !$0.blocksDetail && $0.geometricErrorMeters <= request.maximumGeometricErrorMeters }
+                    case .bestAvailable: regions.contains { $0.placementCount > 0 }
+                }
+        }
+    }
+
     /// Recheck a proposed edit against the original traversal without network I/O.
     /// Entering a skipped branch or changing the detail target requires another scan.
     public func status(for candidate: EarthDownloadRequest) throws -> EarthDetailStatus

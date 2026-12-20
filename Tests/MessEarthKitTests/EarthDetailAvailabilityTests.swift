@@ -1,4 +1,5 @@
 import Foundation
+import MessEarthAssetKit
 @testable import MessEarthKit
 import Testing
 
@@ -116,6 +117,111 @@ private func availabilityRequest(width: Double = 100, angle: Double = 0, error: 
     #expect(archive.completedPayloadCount == updated.regions.count)
     #expect(await fixture.recorded() == ["/v1/3dtiles/root.json", "/v1/3dtiles/nested.json", "/v1/3dtiles/nested.json"])
     #expect(archive.sourceRequests == 1 + updated.regions.count)
+}
+
+@Test(arguments: [EarthDetailPolicy.allowGaps, .bestAvailable])
+func partialSourceKeepsPolicyThroughReopenAndExtraction(_ policy: EarthDetailPolicy) async throws
+{
+    let parent = try preparationParent()
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let fixture = AvailabilityFixture()
+    let payload = try #require(precheckFixtureResources(flatNormals: false)["/v1/3dtiles/block.glb"])
+    let service = EarthSourceAcquisition(apiKey: "fixture", metadataLoader: { url, _ in try await fixture.load(url) }, downloader: { url, output in
+        if policy == .allowGaps { #expect(["center.glb", "base.glb"].contains(url.lastPathComponent)) }
+        try payload.write(to: output)
+        return payload.count
+    })
+    let strict = try availabilityRequest()
+    let report = try await service.checkAvailability(request: strict)
+    #expect(!report.supports(.strict) && report.supports(policy))
+    let request = try EarthDownloadRequest(center: strict.center, widthMeters: 100, depthMeters: 20, detailPolicy: policy)
+    let folder = parent.appendingPathComponent("source")
+    _ = try await EarthSourceArchive.create(request: request, directoryURL: folder)
+    await #expect(throws: EarthAcquisitionError.invalidArchive)
+    { try await service.download(request: strict, directoryURL: folder, resuming: true) }
+    _ = try await service.download(request: request, directoryURL: folder, resuming: true)
+    let source = try await EarthSourceArchive.open(directoryURL: folder)
+    let count = policy == .bestAvailable ? 4 : 2
+    #expect(source.state == .downloaded && source.request == request && source.detailExceptionCount == 2)
+    #expect(source.selectedTileCount == count && source.completedPayloadCount == count)
+    #expect(await fixture.recorded().count(where: { $0.hasSuffix("root.json") }) == 1)
+    #expect(try await !source.canExtract(strict))
+    let crop = try EarthDownloadRequest(center: request.center, widthMeters: 60, depthMeters: 20, detailPolicy: policy)
+    let copy = try await source.extract(crop, directoryURL: parent.appendingPathComponent("copy"))
+    #expect(copy.detailExceptionCount == 0 && copy.selectedTileCount == 2)
+    let profile = try EarthPreparationProfile(maximumPlacementsPerModel: 1)
+    let prepared = try await EarthModelPreparer().prepare(archive: source, directoryURL: parent.appendingPathComponent("prepared"), profile: profile)
+    #expect(prepared.modelCount == count && prepared.coversEntireSource)
+    let identity = try EarthCaptureIdentity(locationName: "Partial", request: request, detailName: "standard")
+    let glb = EarthGLBExporter()
+    let plan = try await glb.preflight(collection: prepared, destination: EarthPreparationProfile(), identity: identity)
+    let result = try await glb.export(plan: plan, fileURL: parent.appendingPathComponent("model.glb"))
+    let imported = try await EarthCaptureImporter(limits: profile.importLimits).importFile(fileURL: result)
+    #expect(imported.triangleCount == count * 14 && imported.geographicOrigin == request.center)
+    let usdz = EarthUSDZExporter()
+    let usdzPlan = try await usdz.preflight(collection: prepared, destination: EarthPreparationProfile(), options: .untextured, identity: identity)
+    let package = try await usdz.export(plan: usdzPlan, fileURL: parent.appendingPathComponent("model.usdz"))
+    #expect(try await usdz.metadata(fileURL: package.fileURL)?.captureIdentity == identity)
+    let city = try await EarthAssetExporter().exportCity(collection: prepared, directoryURL: parent.appendingPathComponent("Area.messearth"))
+    let manifest = try Data(contentsOf: city.appendingPathComponent("manifest.json"))
+    let catalog = try EarthAssetCatalog(manifestData: manifest)
+    #expect(catalog.manifest.regions.count == count)
+}
+
+@Test(arguments: [EarthDetailPolicy.allowGaps, .bestAvailable])
+func partialSourceNeverTreatsTransportFailureAsAGap(_ policy: EarthDetailPolicy) async throws
+{
+    let parent = try preparationParent()
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let fixture = AvailabilityFixture()
+    let payload = try #require(precheckFixtureResources(flatNormals: false)["/v1/3dtiles/block.glb"])
+    let request = try EarthDownloadRequest(center: availabilityRequest().center, widthMeters: 100, depthMeters: 20, detailPolicy: policy)
+    let folder = parent.appendingPathComponent("source")
+    let service = EarthSourceAcquisition(apiKey: "fixture", metadataLoader: { url, _ in try await fixture.load(url) }, downloader: { url, output in
+        if url.lastPathComponent == "center.glb" { throw EarthCaptureError.requestFailed(403) }
+        try payload.write(to: output)
+        return payload.count
+    })
+    await #expect(throws: EarthCaptureError.self) { try await service.download(request: request, directoryURL: folder) }
+    let paused = try await EarthSourceArchive.open(directoryURL: folder)
+    #expect(paused.state == .paused && paused.rootSourceURL == nil)
+    let retry = EarthSourceAcquisition(apiKey: "fixture", metadataLoader: { url, _ in try await fixture.load(url) }, downloader: { url, output in
+        #expect(url.lastPathComponent == "center.glb")
+        try payload.write(to: output)
+        return payload.count
+    })
+    let archive = try await retry.download(request: request, directoryURL: folder, resuming: true)
+    #expect(archive.state == .downloaded && archive.detailExceptionCount == 2)
+}
+
+@Test func partialPoliciesRejectIncompleteAndEmptySelections() async throws
+{
+    let fixture = AvailabilityFixture()
+    let service = EarthSourceAcquisition(apiKey: "fixture", metadataLoader: { url, _ in try await fixture.load(url) }, downloader: { _, _ in
+        Issue.record("Unexpected model")
+        return 0
+    })
+    let incomplete = try await service.checkAvailability(request: availabilityRequest(), maximumMetadataRequests: 1)
+    let coarse = try await service.checkAvailability(request: availabilityRequest(error: 0.5))
+    #expect(!incomplete.supports(.allowGaps) && !incomplete.supports(.bestAvailable))
+    #expect(!coarse.supports(.allowGaps) && coarse.supports(.bestAvailable))
+    let directory = try preparationParent()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let request = try EarthDownloadRequest(
+        center: coarse.request.center,
+        widthMeters: 100,
+        depthMeters: 20,
+        maximumGeometricErrorMeters: 0.5,
+        detailPolicy: .allowGaps
+    )
+    let data = try #require(precheckFixtureResources(flatNormals: false)["/v1/3dtiles/block.glb"])
+    let acquisition = EarthSourceAcquisition(apiKey: "fixture", metadataLoader: { url, _ in try await fixture.load(url) }, downloader: { url, output in
+        #expect(url.lastPathComponent == "base.glb")
+        try data.write(to: output)
+        return data.count
+    })
+    await #expect(throws: EarthCaptureError.self)
+    { try await acquisition.download(request: request, directoryURL: directory.appendingPathComponent("all-coarse")) }
 }
 
 @Test func detailAvailabilityCancellationReleasesSession() async throws

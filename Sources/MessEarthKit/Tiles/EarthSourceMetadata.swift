@@ -70,7 +70,12 @@ enum EarthSourceMetadata
             let output = try FileHandle(forWritingTo: staging)
             defer { try? output.close() }
             let origin = simd_inverse(request.center.earthCenteredToLocal).columns.3
-            let extras: [String: Any] = ["messEarthKitSharedOrigin": ["latitude": request.center.latitude, "longitude": request.center.longitude, "ellipsoidHeight": request.center.ellipsoidHeight]]
+            var extras: [String: Any] = ["messEarthKitSharedOrigin": ["latitude": request.center.latitude, "longitude": request.center.longitude, "ellipsoidHeight": request.center.ellipsoidHeight]]
+            if request.detailPolicy != .strict
+            {
+                extras["messEarthKitDetailPolicy"] = request.detailPolicy.rawValue
+                extras["messEarthKitDetailExceptions"] = try index.snapshot().detailExceptionCount
+            }
             let extraData = try JSONSerialization.data(withJSONObject: extras, options: [.sortedKeys])
             let sphere = try JSONSerialization.data(withJSONObject: [origin.x, origin.y, origin.z, 20000000.0])
             try output.write(contentsOf: Data("{\"asset\":{\"version\":\"1.1\"},\"extras\":".utf8))
