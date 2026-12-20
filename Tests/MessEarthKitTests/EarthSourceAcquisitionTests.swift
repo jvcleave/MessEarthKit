@@ -143,9 +143,9 @@ private func sourceRequest(width: Double = 20) throws -> EarthDownloadRequest
     try EarthDownloadRequest(center: EarthGeographicOrigin(latitude: 0, longitude: 0), widthMeters: width, depthMeters: 20)
 }
 
-private func fixtureAcquisition(_ fixture: SourceFixture, key: String = "fixture-key", observer: EarthRequestObserver? = nil) -> EarthSourceAcquisition
+private func fixtureAcquisition(_ fixture: SourceFixture, key: String = "fixture-key", observer: EarthRequestObserver? = nil, now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) -> EarthSourceAcquisition
 {
-    EarthSourceAcquisition(apiKey: key, requestObserver: observer, metadataLoader: { try await fixture.load($0, maximumBytes: $1) }, downloader: { try await fixture.download($0, to: $1) })
+    EarthSourceAcquisition(apiKey: key, requestObserver: observer, metadataLoader: { try await fixture.load($0, maximumBytes: $1) }, downloader: { try await fixture.download($0, to: $1) }, now: now)
 }
 
 private func verifyAccessRemoved(from directory: URL) throws
@@ -169,10 +169,12 @@ private func verifyAccessRemoved(from directory: URL) throws
     defer { try? FileManager.default.removeItem(at: parent) }
     let usage = EarthRequestUsageStore(fileURL: parent.appendingPathComponent("usage.sqlite"))
     let fixture = try SourceFixture()
-    let acquisition = fixtureAcquisition(fixture, observer: { await usage.record($0) })
+    let clock = Mutex(ContinuousClock.now)
+    let acquisition = fixtureAcquisition(fixture, observer: { await usage.record($0) }, now: { clock.withLock { $0 } })
     let request = try sourceRequest()
     let check = try await acquisition.checkAvailability(request: request, updates: { _, _ in })
     #expect(check.status == .available && check.metadataRequests == 2)
+    clock.withLock { $0 = $0.advanced(by: .seconds(10799)) }
     try await fixture.refreshAccess()
     let folder = parent.appendingPathComponent("first")
     _ = try await EarthSourceArchive.create(request: request, directoryURL: folder)
@@ -203,12 +205,7 @@ private func sourceAcquisitionCheckedSessionFallsBack(reason: SessionFallback) a
     defer { try? FileManager.default.removeItem(at: folder) }
     let fixture = try SourceFixture()
     let clock = Mutex(ContinuousClock.now)
-    let acquisition = EarthSourceAcquisition(
-        apiKey: "fixture-key",
-        metadataLoader: { try await fixture.load($0, maximumBytes: $1) },
-        downloader: { try await fixture.download($0, to: $1) },
-        now: { clock.withLock { $0 } }
-    )
+    let acquisition = fixtureAcquisition(fixture, now: { clock.withLock { $0 } })
     let request = try sourceRequest()
     let check = try await acquisition.checkAvailability(request: request, maximumMetadataRequests: reason == .incomplete ? 1 : .max)
     #expect(check.status == (reason == .incomplete ? .incomplete : .available))
@@ -216,7 +213,7 @@ private func sourceAcquisitionCheckedSessionFallsBack(reason: SessionFallback) a
     var target = request
     switch reason
     {
-        case .expired: clock.withLock { $0 = $0.advanced(by: .seconds(300)) }
+        case .expired: clock.withLock { $0 = $0.advanced(by: .seconds(10800)) }
         case .differentDetail:
             target = try EarthDownloadRequest(center: request.center, widthMeters: 20, depthMeters: 20, maximumGeometricErrorMeters: 1)
         case .incomplete: break

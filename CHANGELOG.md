@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.1
+
+- Reuse the checked root for one matching download or resume for up to
+  three hours from the start of an availability check.
+
 ## 1.4.0
 
 - Extract a smaller area from a completed source archive offline, retaining

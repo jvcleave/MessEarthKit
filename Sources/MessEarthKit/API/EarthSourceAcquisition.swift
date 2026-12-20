@@ -79,7 +79,7 @@ public actor EarthSourceAcquisition
         guard limit > 0 else { throw EarthImportError.invalidContent("Enter a positive metadata request limit.") }
         isBusy = true
         defer { isBusy = false }
-        let deadline = now().advanced(by: .seconds(300))
+        let deadline = now().advanced(by: .seconds(3 * 60 * 60))
         let scan = EarthAvailabilityScan(access: access, transport: transport, request: request, limit: limit, progress: progress, updates: updates)
         let (report, tileset) = try await scan.run()
         try Task.checkCancellation()
@@ -119,7 +119,7 @@ public actor EarthSourceAcquisition
         return checkedRoot.tileset
     }
 
-    /// The next transfer on this actor can use the checked root for five minutes
+    /// The next transfer on this actor can use the checked root for three hours
     /// from scan start, including a locally verified edit at the same detail.
     /// Resume revalidates metadata and completed files against the journal.
     /// Incomplete files retry from byte zero; no HTTP range support is assumed.

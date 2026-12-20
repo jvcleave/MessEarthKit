@@ -688,7 +688,7 @@ An acquisition actor accepts one scan or download at a time.
 
 Keep the same `EarthSourceAcquisition` actor from the check through the
 next download or resume. It holds one decoded root tileset in memory for
-up to five minutes from scan start, measured on a continuous clock. This
+up to three hours from scan start, measured on a continuous clock. This
 continues the [Google 3D Tiles session](https://developers.google.com/maps/documentation/tile/create-renderer)
 without requesting the root again. The public report contains no session
 tokens. The check must pass for the transfer area, either directly or by
