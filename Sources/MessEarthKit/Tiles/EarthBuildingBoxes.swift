@@ -27,7 +27,7 @@ final class EarthBuildingBoxes
         depth = Int(request.depthMeters / Self.step)
         guard width > 0, depth > 0
         else
-        { throw EarthUSDZExportError.requirements(["Building Boxes requires at least 0.5 m on both sides."]) }
+        { throw EarthUSDZExportError.requirements(["Building export requires at least 0.5 m on both sides."]) }
         grid = EarthBuildingGrid(width: width, capacity: residentTiles)
         let angle = request.rotationDegrees * .pi / 180
         east = SIMD2(cos(angle), sin(angle))
@@ -130,13 +130,14 @@ final class EarthBuildingBoxes
         }
     }
 
-    func fit() throws -> Result
+    func fit(stepped: Bool = false) throws -> Result
     {
         try Task.checkCancellation()
         let keys = grid.keys
         let ground = try streetLevel(keys)
         var boxes: [Box] = []
         var incomplete = 0
+        var group = 0
         for key in keys
         {
             try Task.checkCancellation()
@@ -152,38 +153,240 @@ final class EarthBuildingBoxes
                 offset += 1
                 let mass = try region(x: x, y: y, threshold: ground + 13, mark: 1)
                 guard mass.count >= Self.minimumCells else { continue }
+                if stepped
+                {
+                    let stacks = try tiers(mass, floor: ground, mark: 1, parent: nil)
+                    for stack in stacks
+                    {
+                        group += 1
+                        for tier in stack
+                        {
+                            for var box in tier.parts ?? [tier.box]
+                            {
+                                box.groupID = group
+                                boxes.append(box)
+                                if tier.clipped { incomplete += 1 }
+                            }
+                        }
+                    }
+                    continue
+                }
                 let high = try mass.roofHeight()
                 let start = boxes.count
                 if high - ground > 38
                 {
                     let cut = ground + max(24, (high - ground) * 0.37)
-                    for span in mass.spans
-                    {
-                        try Task.checkCancellation()
-                        var column = span.left
-                        while column <= span.right
+                    try visitUpperRegions(mass, cut: cut, mark: 2)
+                    { tower in
+                        if let fit = try fitted(tower, ground: ground, roof: tower.roofHeight())
                         {
-                            let current = try grid.tile(grid.key(x: column, y: span.row))
-                            var i = EarthBuildingGrid.index(x: column, y: span.row)
-                            while column <= span.right, current.marks[i] != 1 || current.heights[i] < cut
-                            {
-                                column += 1
-                                i += 1
-                            }
-                            guard column <= span.right else { break }
-                            let tower = try region(x: column, y: span.row, threshold: cut, mark: 2)
-                            column += 1
-                            guard tower.count >= Self.minimumCells else { continue }
-                            try append(tower, ground: ground, roof: tower.roofHeight(), boxes: &boxes, incomplete: &incomplete)
+                            boxes.append(fit.box)
+                            if fit.clipped { incomplete += 1 }
                         }
                     }
                 }
-                if boxes.count == start
-                { try append(mass, ground: ground, roof: high, boxes: &boxes, incomplete: &incomplete) }
+                if boxes.count == start, let fit = try fitted(mass, ground: ground, roof: high)
+                {
+                    boxes.append(fit.box)
+                    if fit.clipped { incomplete += 1 }
+                }
             }
         }
         guard !boxes.isEmpty else { throw EarthUSDZExportError.requirements(["No building masses found. Choose an area with taller buildings and visible ground."]) }
         return Result(boxes: boxes, ground: ground, incomplete: incomplete)
+    }
+
+    private func visitUpperRegions(_ mass: Region, cut: Float, mark: UInt8, visit: (Region) throws -> Void) throws
+    {
+        for span in mass.spans
+        {
+            try Task.checkCancellation()
+            var column = span.left
+            while column <= span.right
+            {
+                let current = try grid.tile(grid.key(x: column, y: span.row))
+                var i = EarthBuildingGrid.index(x: column, y: span.row)
+                while column <= span.right, current.marks[i] != mark - 1 || current.heights[i] < cut
+                {
+                    column += 1
+                    i += 1
+                }
+                guard column <= span.right else { break }
+                let tower = try region(x: column, y: span.row, threshold: cut, mark: mark)
+                column += 1
+                if tower.count >= Self.minimumCells { try visit(tower) }
+            }
+        }
+    }
+
+    private struct Fit
+    {
+        let box: Box
+        let clipped: Bool
+        let occupancy: Double
+        var parts: [Box]?
+    }
+
+    // Pick a broad lower roof peak. Round only for peak detection, then use
+    // the median measured height in that band for the shared contact plane.
+    private func lowerRoof(_ mass: Region, floor: Float, high: Float) throws -> Float?
+    {
+        guard high - floor >= 16, mass.count >= Self.minimumCells + 120 else { return nil }
+        var meters: [Int: Int] = [:]
+        for (key, count) in mass.histogram
+        { meters[Int((Double(key) / 10).rounded()), default: 0] += count }
+        let minimum = max(120, mass.count / 15)
+        for m in meters.keys.sorted() where Float(m) >= floor + 8 && Float(m) <= high - 8
+        {
+            try Task.checkCancellation()
+            let band = (m - 2) ... (m + 2)
+            let peak = meters[m, default: 0]
+            guard band.allSatisfy({ meters[$0, default: 0] <= peak }) else { continue }
+            let support = band.reduce(0) { $0 + meters[$1, default: 0] }
+            guard support >= minimum, peak * 3 >= support else { continue }
+            let bins = (m * 10 - 25) ... (m * 10 + 25)
+            var rank = bins.reduce(0) { $0 + mass.histogram[$1, default: 0] } / 2
+            for bin in bins
+            {
+                rank -= mass.histogram[bin, default: 0]
+                if rank < 0 { return Float(bin) / 10 }
+            }
+        }
+        return nil
+    }
+
+    // Connected upper roofs support separate towers. A sparse footprint
+    // cannot support a podium across streets, so its towers start at ground.
+    private func tiers(_ mass: Region, floor: Float, mark: UInt8, parent: Box?) throws -> [[Fit]]
+    {
+        try Task.checkCancellation()
+        let high = try mass.roofHeight()
+        guard high >= floor + 6 else { return [] }
+        let lower = mark < 8 ? try lowerRoof(mass, floor: floor, high: high) : nil
+        let fit = try fitted(mass, ground: floor, roof: lower ?? high, parent: parent)
+        let supported = (fit?.occupancy ?? 0) >= 0.55
+        if !supported, parent == nil, mark < 8, high - floor > 24
+        {
+            let cut = lower.map { $0 + 6 } ?? floor + max(20, (high - floor) * 0.37)
+            var groups: [[Fit]] = []
+            try visitUpperRegions(mass, cut: cut, mark: mark + 1)
+            { upper in
+                if upper.count < mass.count
+                { groups += try tiers(upper, floor: floor, mark: mark + 1, parent: nil) }
+            }
+            return groups
+        }
+        guard var fit, supported else { return [] }
+        if fit.occupancy < 0.88
+        { fit.parts = try splitRecesses(mass, box: fit.box) }
+        guard let lower else { return [[fit]] }
+        var towers: [[Fit]] = []
+        try visitUpperRegions(mass, cut: lower + 6, mark: mark + 1)
+        { upper in
+            towers += try tiers(upper, floor: lower, mark: mark + 1, parent: fit.box)
+        }
+        // A nearly unchanged outline can hide further setbacks. Merge just
+        // the shared wall and keep the remainder of the upper stack.
+        let base = fit.box
+        if towers.count == 1, let upper = towers[0].first,
+           fit.parts == nil, upper.parts == nil, upper.box.area > 0.92 * base.area
+        {
+            let top = upper.box.center.y + upper.box.halfSize.y
+            let combined = Box(
+                center: SIMD3(base.center.x, (floor + top) / 2, base.center.z),
+                axis: base.axis,
+                halfSize: SIMD3(base.halfSize.x, (top - floor) / 2, base.halfSize.z)
+            )
+            towers[0][0] = Fit(box: combined, clipped: fit.clipped || upper.clipped, occupancy: fit.occupancy)
+            return towers
+        }
+        var stack = [fit]
+        var roots: [Box] = []
+        for tower in towers.sorted(by: { $0[0].box.area > $1[0].box.area })
+        {
+            try Task.checkCancellation()
+            let root = tower[0].box
+            if roots.contains(where: { $0.overlaps(root) }) { continue }
+            roots.append(root)
+            stack += tower
+        }
+        return [stack]
+    }
+
+    // Opposite corner setbacks can leave both bounding dimensions unchanged.
+    // Measure row envelopes in building coordinates, then cut up to two
+    // broad recesses. Each band spans a disjoint interval of the local Z axis.
+    private func splitRecesses(_ mass: Region, box: Box) throws -> [Box]?
+    {
+        let width = Double(box.halfSize.x * 2), length = Double(box.halfSize.z * 2)
+        guard min(width, length) >= 12 else { return nil }
+        let count = min(128, Int(length))
+        let spacing = length / Double(count)
+        let axis = SIMD2(Double(box.axis.x), Double(box.axis.z))
+        let across = SIMD2(-axis.y, axis.x)
+        let center = SIMD2(Double(box.center.x), Double(box.center.z))
+        let delta = SIMD2(simd_dot(east, axis), simd_dot(east, across)) * Self.step
+        var low = [Double](repeating: width, count: count)
+        var high = [Double](repeating: -width, count: count)
+        for span in mass.spans
+        {
+            try Task.checkCancellation()
+            let x = (Double(span.left) - Double(self.width - 1) / 2) * Self.step
+            let z = (Double(span.row) - Double(depth - 1) / 2) * Self.step
+            let point = east * x + south * z - center
+            var p = SIMD2(simd_dot(point, axis), simd_dot(point, across))
+            for _ in span.left ... span.right
+            {
+                let row = max(0, min(count - 1, Int((p.y + length / 2) / spacing)))
+                low[row] = min(low[row], p.x - Self.step / 2)
+                high[row] = max(high[row], p.x + Self.step / 2)
+                p += delta
+            }
+        }
+
+        struct Band
+        {
+            let rows: Range<Int>
+            let left: Double
+            let right: Double
+            var area: Double { (right - left) * Double(rows.count) }
+        }
+
+        func band(_ rows: Range<Int>) -> Band?
+        {
+            guard Double(rows.count) * spacing >= 4,
+                  let left = low[rows].min(), let right = high[rows].max(), right - left >= 4,
+                  (right - left) * Double(rows.count) * spacing >= 40 else { return nil }
+            return Band(rows: rows, left: max(-width / 2, left), right: min(width / 2, right))
+        }
+        guard let all = band(0 ..< count) else { return nil }
+        var bands = [all]
+        while bands.count < 3
+        {
+            var best = all.area * 0.045
+            var split: (Int, Band, Band)?
+            for (i, current) in bands.enumerated()
+            {
+                for row in current.rows.dropFirst()
+                {
+                    guard let first = band(current.rows.lowerBound ..< row),
+                          let second = band(row ..< current.rows.upperBound) else { continue }
+                    let saving = current.area - first.area - second.area
+                    if saving > best { best = saving; split = (i, first, second) }
+                }
+            }
+            guard let (index, first, second) = split else { break }
+            bands.replaceSubrange(index ... index, with: [first, second])
+        }
+        guard bands.count > 1 else { return nil }
+        let normal = SIMD3(-box.axis.z, 0, box.axis.x)
+        return bands.map
+        { band in
+            let x = Float((band.left + band.right) / 2)
+            let z = Float((Double(band.rows.lowerBound + band.rows.upperBound) * spacing - length) / 2)
+            let size = SIMD3(Float((band.right - band.left) / 2), box.halfSize.y, Float(Double(band.rows.count) * spacing / 2))
+            return Box(center: box.center + x * box.axis + z * normal, axis: box.axis, halfSize: size)
+        }
     }
 
     private func streetLevel(_ keys: [Int]) throws -> Float
@@ -280,7 +483,7 @@ final class EarthBuildingBoxes
             missing(run.left, run.row - 1, length) || missing(run.left, run.row + 1, length)
     }
 
-    private func append(_ region: Region, ground: Float, roof: Float, boxes: inout [Box], incomplete: inout Int) throws
+    private func fitted(_ region: Region, ground: Float, roof: Float, parent: Box? = nil) throws -> Fit?
     {
         var rows: [Int: ClosedRange<Int>] = [:]
         var clipped = false
@@ -299,11 +502,17 @@ final class EarthBuildingBoxes
         }
         var bestArea = Double.infinity
         var axis = SIMD2<Double>(1, 0), center = SIMD2<Double>.zero, size = SIMD2<Double>.zero
-        for degrees in 0 ..< 90
+        for degrees in 0 ..< (parent == nil ? 90 : 1)
         {
             try Task.checkCancellation()
             let angle = Double(degrees) * .pi / 180
-            let a = SIMD2(cos(angle), sin(angle)), b = SIMD2(-a.y, a.x)
+            var a = SIMD2(cos(angle), sin(angle))
+            if let parent
+            {
+                let direction = SIMD2(Double(parent.axis.x), Double(parent.axis.z))
+                a = simd_normalize(SIMD2(simd_dot(direction, east), simd_dot(direction, south)))
+            }
+            let b = SIMD2(-a.y, a.x)
             var low = SIMD2<Double>(repeating: .infinity), high = -low
             for p in points
             {
@@ -321,15 +530,16 @@ final class EarthBuildingBoxes
                 axis = a
             }
         }
-        guard min(size.x, size.y) >= 4, Double(region.count) * Self.step * Self.step >= bestArea * 0.22 else { return }
-        if clipped { incomplete += 1 }
+        let occupancy = Double(region.count) * Self.step * Self.step / bestArea
+        guard min(size.x, size.y) >= 4, occupancy >= 0.22 else { return nil }
         let origin = east * center.x + south * center.y
         let right = east * axis.x + south * axis.y
-        boxes.append(Box(
+        let box = Box(
             center: SIMD3(Float(origin.x), (ground + roof) / 2, Float(origin.y)),
-            axis: SIMD3(Float(right.x), 0, Float(right.y)),
+            axis: parent?.axis ?? SIMD3(Float(right.x), 0, Float(right.y)),
             halfSize: SIMD3(Float(size.x / 2), (roof - ground) / 2, Float(size.y / 2))
-        ))
+        )
+        return Fit(box: box, clipped: clipped, occupancy: occupancy)
     }
 
     struct Box: Sendable
@@ -337,6 +547,17 @@ final class EarthBuildingBoxes
         let center: SIMD3<Float>
         let axis: SIMD3<Float>
         let halfSize: SIMD3<Float>
+        var groupID: Int?
+
+        var area: Float { 4 * halfSize.x * halfSize.z }
+
+        func overlaps(_ other: Box) -> Bool
+        {
+            let delta = other.center - center
+            let half = halfSize + other.halfSize
+            let across = SIMD3(-axis.z, 0, axis.x)
+            return abs(simd_dot(delta, axis)) < half.x - 0.001 && abs(simd_dot(delta, across)) < half.z - 0.001
+        }
 
         func mesh(id: Int, atlas: EarthBuildingAtlas? = nil) -> EarthMesh
         {
@@ -361,7 +582,8 @@ final class EarthBuildingBoxes
                     indices += [start, start + 1, start + 2, start, start + 2, start + 3]
                 }
             }
-            return EarthMesh(id: id, name: "Building Box \(id + 1)", vertices: vertices, triangleIndices: indices, materialIndex: 0)
+            let name = groupID.map { "Building \($0) - Box \(id + 1)" } ?? "Building Box \(id + 1)"
+            return EarthMesh(id: id, name: name, vertices: vertices, triangleIndices: indices, materialIndex: 0)
         }
     }
 }

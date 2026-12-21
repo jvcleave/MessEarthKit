@@ -685,6 +685,40 @@ apply. `buildingGroundMeters` is the estimated local Y of the base.
 samples. For profiles with `usesBuildingBoxes`, ignore the reduction fields
 and the zero error placeholder. Building fitting has no measured error bound.
 
+#### Stepped Buildings
+
+To keep changes in roof height, use the corresponding stepped profile
+with its fixed `buildingOptions`. The original profiles above keep their
+single-height fitting behavior.
+
+| Appearance | Stepped profile |
+| --- | --- |
+| Untextured | `.steppedBuildings` |
+| UV mapped | `.uvMappedSteppedBuildings` |
+| Textured with gray gaps | `.texturedSteppedBuildings` |
+| Extend nearest pixel | `.extendedSteppedBuildings` |
+| Transparent gaps | `.transparentSteppedBuildings` |
+| Transparent with small enclosed holes repaired | `.transparentSteppedBuildingsFillingSmallHoles` |
+
+The worker reuses the same grid, street estimate and connected components.
+It searches for lower roof peaks with substantial horizontal area at least
+about 8 m apart. Each accepted peak supplies the contact height for the
+upper components. Connected towers share their podium's axes. Up to eight
+passes separate heights, merging similar outlines and rejecting thin or
+sparse regions. When opposite corners recede at the same height, up to
+three adjoining boxes can describe one level. Complex roofs may merge or
+lose detail. Each box remains a separate closed mesh, so adjacent tiers
+have internal faces. UVs and texture filling are independent per box.
+
+Both styles set `usesBuildingBoxes`. Only stepped profiles set
+`usesSteppedBuildings` and record `buildingGroupCount` in version 2 metadata.
+This counts inferred stacks, not property boundaries. Each mesh display
+name has the form `Building 3 - Box 7`, with a one-based group ID followed
+by the one-based box index across the whole file. Matching IDs identify
+the parts of a stack even across layers. There is no new transform hierarchy.
+The reader checks group order, box numbers and the declared group count.
+Older readers may reject the new profiles.
+
 ### Convert a delivered static GLB
 
 Call `EarthStaticGLBUSDZConverter.write(_:name:destination:)` on an import

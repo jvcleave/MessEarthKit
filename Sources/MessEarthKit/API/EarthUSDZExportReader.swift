@@ -42,6 +42,7 @@ public actor EarthUSDZExportReader
             var appearances: [Int: EarthUSDZAppearanceReader] = [:]
             var admittedNames: Set<String> = ["scene.usda"]
             var texturePaths = Set<String>()
+            var lastGroup = 0
             for model in metadata.layerIDs
             {
                 try Task.checkCancellation()
@@ -57,6 +58,18 @@ public actor EarthUSDZExportReader
                     let offset = (model - 1) * EarthBuildingBoxes.boxesPerLayer
                     let count = min(EarthBuildingBoxes.boxesPerLayer, metadata.triangleCount / 12 - offset)
                     guard meshNodes.count == count else { throw EarthUSDZArchiveReader.invalid() }
+                    if let groups = metadata.buildingGroupCount
+                    {
+                        for index in 0 ..< count
+                        {
+                            guard let name = parsed.nodes["/Model/Geom/Mesh\(index)"]?.displayName,
+                                  let group = Int(name.dropFirst("Building ".count).prefix(while: { $0.isNumber })),
+                                  group > 0, group <= groups, group == lastGroup || group == lastGroup + 1,
+                                  name == "Building \(group) - Box \(offset + index + 1)"
+                            else { throw EarthUSDZArchiveReader.invalid() }
+                            lastGroup = group
+                        }
+                    }
                 }
                 for path in meshNodes
                 {
@@ -83,6 +96,7 @@ public actor EarthUSDZExportReader
                 appearances[model] = parsed
                 admittedNames.formUnion([geometry, appearance])
             }
+            if let groups = metadata.buildingGroupCount, lastGroup != groups { throw EarthUSDZArchiveReader.invalid() }
             admittedNames.formUnion(texturePaths)
             guard Set(archive.members.keys) == admittedNames else { throw EarthUSDZArchiveReader.invalid() }
             var images: [String: (Data, Int, Int, String)] = [:]

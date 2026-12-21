@@ -207,7 +207,7 @@ private func texturedBlock() throws -> Data
     return glb
 }
 
-@Test(arguments: [EarthUSDZOptimizationProfile.uvMappedBuildingBoxes, .texturedBuildingBoxes, .extendedBuildingBoxes, .transparentBuildingBoxes, .transparentBuildingBoxesFillingSmallHoles])
+@Test(arguments: [EarthUSDZOptimizationProfile.uvMappedBuildingBoxes, .texturedBuildingBoxes, .extendedBuildingBoxes, .transparentBuildingBoxes, .transparentBuildingBoxesFillingSmallHoles, .uvMappedSteppedBuildings, .extendedSteppedBuildings])
 func buildingBoxesReopenMappedFaces(profile: EarthUSDZOptimizationProfile) async throws
 {
     let parent = try preparationParent()
@@ -222,13 +222,19 @@ func buildingBoxesReopenMappedFaces(profile: EarthUSDZOptimizationProfile) async
     let plan = try await exporter.preflight(collection: collection, destination: destination, options: options, optimization: profile, identity: identity)
     let result = try await exporter.export(plan: plan, fileURL: parent.appendingPathComponent("mapped.usdz"))
     let metadata = try #require(await exporter.metadata(fileURL: result.fileURL))
-    let textured = profile != .uvMappedBuildingBoxes
+    let textured = profile != .uvMappedBuildingBoxes && profile != .uvMappedSteppedBuildings
     #expect(metadata.optimization == profile && metadata.options == options)
     #expect(metadata.lowCoverageFaceCount == (textured ? 0 : nil))
     #expect(result.textureCount == (textured ? 1 : 0))
     let restored = try await EarthUSDZExportReader().read(fileURL: result.fileURL)
     let mesh = try #require(restored.meshes.first)
     #expect(restored.triangleCount == 12 && mesh.vertices.count == 24)
+    if profile.usesSteppedBuildings
+    {
+        #expect(metadata.buildingGroupCount == 1)
+        #expect(mesh.name == "Building 1 - Box 1")
+    }
+    else { #expect(metadata.buildingGroupCount == nil) }
     let uvs = mesh.vertices.map(\.textureCoordinate)
     #expect(Set(uvs).count == 24)
     #expect(uvs.allSatisfy { $0.x > 0 && $0.x < 1 && $0.y > 0 && $0.y < 1 })
@@ -341,4 +347,84 @@ func buildingBoxesKeepOpenSilhouettesAndRepairOnlyEnclosedPinholes(repair: Bool)
         }
     }
     #expect(colors == expected)
+}
+
+@Test func steppedBuildingsKeepPodiumAndSeparateTowersAcrossTiles() throws
+{
+    let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 256, depthMeters: 256)
+    let field = try EarthBuildingBoxes(request: request, residentTiles: 1)
+    try field.consume(surface(-50 ... 50, -50 ... 50, height: 10))
+    try field.consume(surface(-30 ... 30, -15 ... 15, height: 28))
+    try field.consume(surface(-26 ... -6, -10 ... 10, height: 90))
+    try field.consume(surface(6 ... 22, -10 ... 10, height: 75))
+    let result = try field.fit(stepped: true)
+    try #require(result.boxes.count == 3)
+    let podium = result.boxes[0]
+    #expect(result.boxes.allSatisfy { $0.groupID == 1 })
+    #expect(podium.center.y - podium.halfSize.y == 10)
+    #expect(podium.center.y + podium.halfSize.y == 28)
+    #expect(result.boxes.dropFirst().allSatisfy { $0.center.y - $0.halfSize.y == 28 })
+    #expect(Set(result.boxes.map { $0.center.y + $0.halfSize.y }) == [28, 75, 90])
+    #expect(!result.boxes[1].overlaps(result.boxes[2]))
+    let original = try field.fit()
+    #expect(original.boxes.count == 2 && original.boxes.allSatisfy { $0.groupID == nil })
+}
+
+@Test func steppedBuildingsFollowRotatedSetbacksAndIgnoreSpire() throws
+{
+    let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 180, depthMeters: 180, rotationDegrees: 13)
+    let field = try EarthBuildingBoxes(request: request)
+    try field.consume(surface(-130 ... 130, -130 ... 130, height: 0))
+    let angle = Float.pi / 6
+    try field.consume(surface(-25 ... 25, -20 ... 20, height: 21, angle: angle))
+    try field.consume(surface(-14 ... 18, -14 ... 14, height: 50, angle: angle))
+    try field.consume(surface(-7 ... 7, -8 ... 8, height: 95, angle: angle))
+    try field.consume(surface(-1 ... 1, -1 ... 1, height: 170, angle: angle))
+    let fit = try field.fit(stepped: true)
+    try #require(fit.boxes.count == 3)
+    #expect(fit.boxes.map { $0.center.y - $0.halfSize.y } == [0, 21, 50])
+    #expect(fit.boxes.map { $0.center.y + $0.halfSize.y } == [21, 50, 95])
+    let axis = SIMD3(cos(angle), Float(0), sin(angle))
+    for (box, width) in zip(fit.boxes, [Float(50), 32, 14])
+    {
+        #expect(abs(simd_dot(axis, box.axis)) > 0.999)
+        #expect(abs(box.halfSize.x * 2 - width) < 0.6)
+    }
+}
+
+@Test func steppedBuildingsKeepStreetOpenBetweenIndependentRoofs() throws
+{
+    let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 120, depthMeters: 100)
+    let field = try EarthBuildingBoxes(request: request)
+    try field.consume(surface(-60 ... 60, -50 ... 50, height: 0))
+    for x: ClosedRange<Float> in [-30 ... -10, 10 ... 30]
+    { try field.consume(surface(x, -20 ... 20, height: 55)) }
+    let fit = try field.fit(stepped: true)
+    #expect(fit.boxes.map(\.groupID) == [1, 2])
+    #expect(fit.boxes.allSatisfy { abs($0.center.x) - $0.halfSize.x >= 9.99 })
+}
+
+@Test func steppedBuildingsKeepCornerRecessesWithUnchangedOuterBounds() throws
+{
+    let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 100, depthMeters: 100)
+    let field = try EarthBuildingBoxes(request: request)
+    try field.consume(surface(-50 ... 50, -50 ... 50, height: 0))
+    try field.consume(surface(-24 ... 24, -24 ... 24, height: 40))
+    // Two opposite corners disappear, leaving the bounding box unchanged.
+    try field.consume(surface(-8 ... 24, -24 ... -8, height: 75))
+    try field.consume(surface(-24 ... 24, -8 ... 8, height: 75))
+    try field.consume(surface(-24 ... 8, 8 ... 24, height: 75))
+    try field.consume(surface(-6 ... 6, -6 ... 6, height: 120))
+    let result = try field.fit(stepped: true)
+    let middle = result.boxes.filter { $0.center.y - $0.halfSize.y == 40 }
+    try #require(middle.count == 3)
+    #expect(middle.reduce(Float(0)) { $0 + $1.area } == 48 * 48 - 2 * 16 * 16)
+    for (i, box) in middle.enumerated()
+    {
+        #expect(box.center.y + box.halfSize.y == 75)
+        #expect(middle.prefix(i).allSatisfy { !box.overlaps($0) })
+    }
+    let top = try #require(result.boxes.last)
+    #expect(top.center.y - top.halfSize.y == 75 && top.center.y + top.halfSize.y == 120)
+    #expect(result.boxes.allSatisfy { $0.groupID == 1 })
 }

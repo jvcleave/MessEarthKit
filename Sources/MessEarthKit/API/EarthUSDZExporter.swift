@@ -52,6 +52,8 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
     public let maximumErrorMeters: Float
 
     public let buildingGroundMeters: Float?
+    /// Number of independently supported stacks. Mesh display names carry their one-based group ID.
+    public let buildingGroupCount: Int?
     public let incompleteBoxCount: Int?
     /// Number of roof or wall faces with less than half their texels observed.
     public let lowCoverageFaceCount: Int?
@@ -76,6 +78,12 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
         }
         else if formatVersion != 1 || buildingGroundMeters != nil || incompleteBoxCount != nil
         { throw EarthUSDZExportError.sourceChanged }
+        if optimization?.usesSteppedBuildings == true
+        {
+            guard let buildingGroupCount, buildingGroupCount > 0, buildingGroupCount <= triangleCount / 12
+            else { throw EarthUSDZExportError.sourceChanged }
+        }
+        else if buildingGroupCount != nil { throw EarthUSDZExportError.sourceChanged }
         if optimization?.buildingCoverage != nil
         {
             guard let lowCoverageFaceCount, (0 ... triangleCount / 12 * 5).contains(lowCoverageFaceCount)
@@ -134,7 +142,7 @@ public actor EarthUSDZExporter
             guard options == optimization?.buildingOptions, let identity else { throw EarthUSDZExportError.invalidOptions }
             guard count == snapshot.modelCount, snapshot.state == .ready, snapshot.coversEntireSource
             else
-            { throw EarthUSDZExportError.requirements(["Building Boxes requires all models from a complete preparation."]) }
+            { throw EarthUSDZExportError.requirements(["Building export requires all models from a complete preparation."]) }
             if issues.isEmpty { sampler = try EarthBuildingBoxes(request: identity.request) }
         }
         var models: [EarthGLBExportModel] = []
@@ -174,7 +182,7 @@ public actor EarthUSDZExporter
             }
             guard models.count == count else { throw EarthUSDZExportError.sourceChanged }
         }
-        let buildings = try sampler?.fit()
+        let buildings = try sampler?.fit(stepped: optimization?.usesSteppedBuildings == true)
         if let buildings
         {
             guard buildings.boxes.count <= EarthBuildingBoxes.archiveCapacity
@@ -367,6 +375,7 @@ public actor EarthUSDZExporter
                 triangleCount: triangles,
                 maximumErrorMeters: error,
                 buildingGroundMeters: plan.buildings?.ground,
+                buildingGroupCount: plan.buildings?.boxes.last?.groupID,
                 incompleteBoxCount: plan.buildings?.incomplete,
                 lowCoverageFaceCount: bake?.lowCoverageFaceCount
             )

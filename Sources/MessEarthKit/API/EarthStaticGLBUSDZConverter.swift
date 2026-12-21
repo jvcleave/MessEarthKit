@@ -180,6 +180,7 @@ public enum EarthStaticGLBUSDZConverter
                     triangleCount: triangles,
                     maximumErrorMeters: 0,
                     buildingGroundMeters: nil,
+                    buildingGroupCount: nil,
                     incompleteBoxCount: nil,
                     lowCoverageFaceCount: nil
                 )

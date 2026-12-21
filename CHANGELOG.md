@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added [Stepped Buildings USDZ](docs/TECHNICAL_REFERENCE.md#stepped-buildings)
+  with shared podiums, tower setbacks and group IDs across layers.
+  All six Building Boxes appearance choices are available.
+
 - Textured Building Boxes can stretch the nearest pixel on each face or
   mask missing coverage with optional repair of small enclosed holes.
   Masked exports use diffuse textures for Quick Look compatibility.

@@ -16,6 +16,24 @@ public struct EarthUSDZOptimizationProfile: Codable, Equatable, Sendable
     /// Fill small enclosed gaps before cutting out the remaining unobserved pixels.
     public static let transparentBuildingBoxesFillingSmallHoles = Self(geometry: .transparentBuildingBoxesFillingSmallHolesV1)
 
+    /// Retain distinct roof levels as supported tiers within each building group.
+    public static let steppedBuildings = Self(geometry: .steppedBuildingsV1)
+    public static let uvMappedSteppedBuildings = Self(geometry: .uvMappedSteppedBuildingsV1)
+    public static let texturedSteppedBuildings = Self(geometry: .texturedSteppedBuildingsV1)
+    public static let extendedSteppedBuildings = Self(geometry: .extendedSteppedBuildingsV1)
+    public static let transparentSteppedBuildings = Self(geometry: .transparentSteppedBuildingsV1)
+    public static let transparentSteppedBuildingsFillingSmallHoles = Self(geometry: .transparentSteppedBuildingsFillingSmallHolesV1)
+
+    public var usesSteppedBuildings: Bool
+    {
+        switch geometry
+        {
+            case .steppedBuildingsV1, .uvMappedSteppedBuildingsV1, .texturedSteppedBuildingsV1,
+                 .extendedSteppedBuildingsV1, .transparentSteppedBuildingsV1, .transparentSteppedBuildingsFillingSmallHolesV1: true
+            default: false
+        }
+    }
+
     enum BuildingCoverage
     {
         case neutral, extendNearest, transparent, fillSmallHoles
@@ -27,10 +45,10 @@ public struct EarthUSDZOptimizationProfile: Codable, Equatable, Sendable
     {
         switch geometry
         {
-            case .texturedBuildingBoxesV1: .neutral
-            case .extendedBuildingBoxesV1: .extendNearest
-            case .transparentBuildingBoxesV1: .transparent
-            case .transparentBuildingBoxesFillingSmallHolesV1: .fillSmallHoles
+            case .texturedBuildingBoxesV1, .texturedSteppedBuildingsV1: .neutral
+            case .extendedBuildingBoxesV1, .extendedSteppedBuildingsV1: .extendNearest
+            case .transparentBuildingBoxesV1, .transparentSteppedBuildingsV1: .transparent
+            case .transparentBuildingBoxesFillingSmallHolesV1, .transparentSteppedBuildingsFillingSmallHolesV1: .fillSmallHoles
             default: nil
         }
     }
@@ -39,11 +57,13 @@ public struct EarthUSDZOptimizationProfile: Codable, Equatable, Sendable
     public var buildingOptions: EarthExportOptions?
     {
         guard let geometry else { return nil }
-        return EarthExportOptions(includeVertexColors: false, includeTextureCoordinates: geometry != .buildingBoxesV1, includeTextures: buildingCoverage != nil)
+        return EarthExportOptions(includeVertexColors: false, includeTextureCoordinates: geometry != .buildingBoxesV1 && geometry != .steppedBuildingsV1, includeTextures: buildingCoverage != nil)
     }
 
     private enum Geometry: String, Codable
     {
+        case steppedBuildingsV1, uvMappedSteppedBuildingsV1, texturedSteppedBuildingsV1
+        case extendedSteppedBuildingsV1, transparentSteppedBuildingsV1, transparentSteppedBuildingsFillingSmallHolesV1
         case buildingBoxesV1, uvMappedBuildingBoxesV1, texturedBuildingBoxesV1
         case extendedBuildingBoxesV1, transparentBuildingBoxesV1, transparentBuildingBoxesFillingSmallHolesV1
     }
