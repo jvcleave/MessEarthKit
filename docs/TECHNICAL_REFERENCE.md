@@ -91,6 +91,34 @@ decoding. To record identity before the first request, call
 download with `resuming: true`. Creation requires a new destination, emits no
 transport events and leaves a paused journal that survives app exit.
 
+To expand a selection, pass completed archives with `reusing`. Retain read
+access to their directories through the call. The host can also supply
+archives when resuming.
+
+```swift
+let expanded = try EarthDownloadRequest(
+    center: region.center, widthMeters: 300, depthMeters: 200,
+    maximumGeometricErrorMeters: region.maximumGeometricErrorMeters
+)
+let larger = try await acquisition.download(
+    request: expanded, directoryURL: anotherNewArchiveURL, reusing: [raw]
+)
+```
+
+Acquisition resolves the current hierarchy and uses its placement, detail
+and attribution. After checking the destination journal, it looks up each
+selected GLB by its session-independent resource identity in a temporary
+SQLite index. Every active ancestor tileset must match the candidate's
+sanitized metadata hash. New offline extracts inherit these hashes. Older
+extracts without them remain usable offline but cannot supply incremental
+downloads.
+
+A local copy must match its recorded size and SHA-256 and pass GLB container
+validation. A missing or invalid copy allows another source or a normal tile
+request. Copies use the same staging and journal commits as downloaded files.
+They contribute to completed payload and byte totals without generating
+request events. The destination retains no dependency on the other archives.
+
 ### Prepare models and save a model folder
 
 ```swift

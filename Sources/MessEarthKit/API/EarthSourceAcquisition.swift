@@ -124,10 +124,14 @@ public actor EarthSourceAcquisition
     /// from scan start, including a locally verified edit at the same detail.
     /// Resume revalidates metadata and completed files against the journal.
     /// Incomplete files retry from byte zero; no HTTP range support is assumed.
+    /// Optional completed archives supply verified GLBs only. Current traversal
+    /// owns selection, placement and detail decisions. Keep read access to all
+    /// supplied directories until this operation returns.
     public func download(
         request: EarthDownloadRequest,
         directoryURL: URL,
         resuming: Bool = false,
+        reusing archives: [EarthSourceArchive] = [],
         progress: @escaping @Sendable (EarthCaptureProgress) -> Void = { _ in }
     ) async throws -> EarthSourceArchive
     {
@@ -143,9 +147,10 @@ public actor EarthSourceAcquisition
         guard previous.request == request else { throw EarthAcquisitionError.invalidArchive }
         if previous.state == .downloaded { return previous }
         let run = try index.begin(request: request)
-        var state = EarthAcquisitionTraversal(policy: request.detailPolicy, run: run, sourceRequests: previous.sourceRequests, downloadedTiles: previous.completedPayloadCount, downloadedBytes: previous.downloadedBytes)
+        var state = EarthAcquisitionTraversal(archives: archives, policy: request.detailPolicy, run: run, sourceRequests: previous.sourceRequests, downloadedTiles: previous.completedPayloadCount, downloadedBytes: previous.downloadedBytes)
         do
         {
+            try index.indexSources(archives)
             let root = try access.resourceURL(uri: "/v1/3dtiles/root.json", parent: URL(string: "https://tile.googleapis.com")!)
             try await visitMetadata(url: root, checked: takeRoot(for: request), parentTransform: matrix_identity_double4x4, inheritedRefine: "REPLACE", depth: 0, selection: EarthRegionSelection(request: request), index: index, state: &state, progress: progress)
             guard state.selectedTiles > 0 else { throw EarthCaptureError.noCoverage }
@@ -261,13 +266,23 @@ public actor EarthSourceAcquisition
         do { if FileManager.default.fileExists(atPath: staging.path) { try FileManager.default.removeItem(at: staging) } }
         catch { throw EarthAcquisitionError.storage }
         try Task.checkCancellation()
-        try index.requestStarted()
-        state.sourceRequests += 1
-        _ = try await transport.download(url: url, to: staging, using: downloader)
+        let integrity: (bytes: Int, hash: String)
+        if let local = try index.reusePayload(id, hierarchy: state.activeMetadata, archives: state.archives, staging: staging)
+        {
+            integrity = local
+        }
+        else
+        {
+            try Task.checkCancellation()
+            try index.requestStarted()
+            state.sourceRequests += 1
+            _ = try await transport.download(url: url, to: staging, using: downloader)
+            try Task.checkCancellation()
+            integrity = try index.files.integrity(staging)
+            guard integrity.bytes > 0 else { throw EarthImportError.invalidContent("Empty source payload.") }
+            try index.files.validateGLB(staging, bytes: integrity.bytes)
+        }
         try Task.checkCancellation()
-        let integrity = try index.files.integrity(staging)
-        guard integrity.bytes > 0 else { throw EarthImportError.invalidContent("Empty source payload.") }
-        try index.files.validateGLB(staging, bytes: integrity.bytes)
         try index.stage(id, bytes: integrity.bytes, hash: integrity.hash)
         try index.files.publish(staging: staging, path: path)
         try index.complete(id, run: state.run)
@@ -278,6 +293,7 @@ public actor EarthSourceAcquisition
 
 private struct EarthAcquisitionTraversal
 {
+    let archives: [EarthSourceArchive]
     let policy: EarthDetailPolicy
     let run: Int
     var sourceRequests: Int

@@ -50,6 +50,31 @@ struct EarthAcquisitionFiles
         catch { throw EarthAcquisitionError.storage }
     }
 
+    /// A disappearing or damaged donor is a miss. Never let a failed copy
+    /// leave a partial file in the way of another donor or the downloader.
+    func copyPayload(_ id: String, bytes: Int, hash: String, to staging: URL) throws -> Bool
+    {
+        guard let input = try? checked("tiles/\(id).glb", regularFile: true),
+              (try? input.resourceValues(forKeys: [.fileSizeKey]).fileSize) == bytes else { return false }
+        do
+        {
+            try FileManager.default.copyItem(at: input, to: staging)
+            let values = try staging.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            guard values.isRegularFile == true, values.isSymbolicLink != true,
+                  try integrity(staging) == (bytes, hash) else { throw EarthAcquisitionError.sourceChanged }
+            try validateGLB(staging, bytes: bytes)
+            return true
+        }
+        catch
+        {
+            do { try FileManager.default.removeItem(at: staging) }
+            catch CocoaError.fileNoSuchFile {}
+            catch { throw EarthAcquisitionError.storage }
+            try Task.checkCancellation()
+            return false
+        }
+    }
+
     func write(_ data: Data, to path: String) throws
     {
         do { try data.write(to: checked(path), options: .atomic) }

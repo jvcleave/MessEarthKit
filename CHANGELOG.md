@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Source acquisition accepts completed archives for incremental downloads.
+  It reuses verified matching GLBs across overlapping selections and can
+  resume independently after the original archives are removed.
+
 ## 1.5.0
 
 - Added explicit Allow Gaps and Best Available detail policies for source

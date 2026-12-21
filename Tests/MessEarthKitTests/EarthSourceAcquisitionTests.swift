@@ -15,7 +15,7 @@ private actor SourceFixture
     let generatesLargeFiles: Bool
     var blockedDestination: URL?
 
-    init(count: Int = 2, interruption: SourceInterruption? = nil, generatesLargeFiles: Bool = false) throws
+    init(count: Int = 2, spacing: Int = 0, interruption: SourceInterruption? = nil, generatesLargeFiles: Bool = false) throws
     {
         let original = try precheckFixtureResources(flatNormals: false)
         metadata = original
@@ -27,7 +27,7 @@ private actor SourceFixture
         var children = (0 ..< count).map
         { index in
             // Preserve the authored fixture's first-child placement.
-            ["boundingVolume": ["sphere": [2, 2, 1, 6]], "geometricError": 0, "transform": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -5, 0, 0, 1], "content": ["uri": "/v1/3dtiles/tile-\(index).glb"]] as [String: Any]
+            ["boundingVolume": ["sphere": [2, 2, 1, 6]], "geometricError": 0, "transform": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -5 + index * spacing, 0, 0, 1], "content": ["uri": "/v1/3dtiles/tile-\(index).glb"]] as [String: Any]
         }
         if count == 2 { children.insert(children[0], at: 0) }
         root["children"] = children
@@ -500,6 +500,96 @@ private func sourceAcquisitionRejectsUnsupportedWorkingSetsAndContainers(scenari
         #expect(try JSONDecoder().decode(EarthDownloadRequest.self, from: data) == value)
     }
     #expect(throws: EarthImportError.self) { try EarthDownloadRequest(center: center, rotationDegrees: .nan) }
+}
+
+@Test func incrementalExpansionReusesOnlyVerifiedTilesAndSurvivesParentDeletion() async throws
+{
+    let parent = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let fixture = try SourceFixture(spacing: 24)
+    let first = try await fixtureAcquisition(fixture).download(request: sourceRequest(), directoryURL: parent.appendingPathComponent("first"))
+    #expect(first.completedPayloadCount == 1 && first.selectedTileCount == 2)
+    let subset = try await first.extract(sourceRequest(width: 16), directoryURL: parent.appendingPathComponent("subset"))
+    try FileManager.default.removeItem(at: first.directoryURL)
+    try await fixture.refreshAccess()
+    let usage = EarthRequestUsageStore(fileURL: parent.appendingPathComponent("usage.sqlite"))
+    let acquisition = fixtureAcquisition(fixture, key: "new-key", observer: { await usage.record($0) })
+    let expanded = try sourceRequest(width: 70)
+    _ = try await acquisition.checkAvailability(request: expanded)
+    let target = parent.appendingPathComponent("expanded")
+    _ = try await EarthSourceArchive.create(request: expanded, directoryURL: target)
+    let result = try await acquisition.download(request: expanded, directoryURL: target, resuming: true, reusing: [first, subset])
+    #expect(result.state == .downloaded && result.selectedTileCount == 3 && result.completedPayloadCount == 2)
+    #expect(result.sourceRequests == 2 && result.downloadedBytes == first.downloadedBytes * 2)
+    #expect(await usage.snapshot().tileRequests == 1)
+    await usage.close()
+    #expect(await fixture.requests().filter { $0.pathExtension == "glb" }.map(\.lastPathComponent) == ["tile-0.glb", "tile-1.glb"])
+    try FileManager.default.removeItem(at: subset.directoryURL)
+    try verifyAccessRemoved(from: target)
+    let models = try await EarthModelPreparer().prepare(archive: result, directoryURL: parent.appendingPathComponent("models"), profile: EarthPreparationProfile())
+    #expect(try await models.matchesSource(result))
+}
+
+@Test func incrementalExpansionCombinesSeparateArchivesWithoutTileRequests() async throws
+{
+    let parent = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let fixture = try SourceFixture(spacing: 24)
+    let acquisition = fixtureAcquisition(fixture)
+    let whole = try await acquisition.download(request: sourceRequest(width: 80), directoryURL: parent.appendingPathComponent("whole"))
+    let east = try EarthGeographicOrigin(latitude: 0, longitude: 21 / 6378137 * 180 / .pi)
+    let left = try await whole.extract(sourceRequest(), directoryURL: parent.appendingPathComponent("left"))
+    let right = try await whole.extract(EarthDownloadRequest(center: east, widthMeters: 12, depthMeters: 20), directoryURL: parent.appendingPathComponent("right"))
+    try FileManager.default.removeItem(at: whole.directoryURL)
+    #expect(left.completedPayloadCount == 1 && right.completedPayloadCount == 1)
+    let result = try await acquisition.download(request: sourceRequest(width: 70), directoryURL: parent.appendingPathComponent("expanded"), reusing: [left, right])
+    #expect(result.selectedTileCount == 3 && result.completedPayloadCount == 2)
+    #expect(result.sourceRequests == 2 && result.downloadedBytes == whole.downloadedBytes)
+    #expect(await fixture.requests().filter { $0.pathExtension == "glb" }.count == 2)
+}
+
+@Test(arguments: [true, false])
+func incrementalExpansionRejectsChangedMetadataOrCorruptBytes(changedVersion: Bool) async throws
+{
+    let parent = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let fixture = try SourceFixture()
+    let first = try await fixtureAcquisition(fixture).download(request: sourceRequest(), directoryURL: parent.appendingPathComponent("first"))
+    try await fixture.refreshAccess(changedVersion: changedVersion)
+    if !changedVersion
+    {
+        let folder = first.directoryURL.appendingPathComponent("tiles")
+        let file = try #require(FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first)
+        var bytes = try Data(contentsOf: file)
+        bytes[bytes.count - 1] ^= 1
+        try bytes.write(to: file)
+    }
+    let result = try await fixtureAcquisition(fixture).download(request: sourceRequest(width: 70), directoryURL: parent.appendingPathComponent("expanded"), reusing: [first])
+    #expect(result.sourceRequests == (changedVersion ? 4 : 3))
+    #expect(result.completedPayloadCount == 2 && result.downloadedBytes == first.downloadedBytes)
+}
+
+@Test func incrementalResumeKeepsCopiedPayloadAfterDonorRemoval() async throws
+{
+    let parent = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let fixture = try SourceFixture(spacing: 24, interruption: .http)
+    let first = try await fixtureAcquisition(fixture).download(request: sourceRequest(), directoryURL: parent.appendingPathComponent("first"))
+    let target = parent.appendingPathComponent("expanded")
+    let expanded = try sourceRequest(width: 70)
+    await #expect(throws: EarthCaptureError.self)
+    { try await fixtureAcquisition(fixture).download(request: expanded, directoryURL: target, reusing: [first]) }
+    let paused = try await EarthSourceArchive.open(directoryURL: target)
+    #expect(paused.state == .paused && paused.completedPayloadCount == 1 && paused.sourceRequests == 3)
+    try FileManager.default.removeItem(at: first.directoryURL)
+    try await fixture.refreshAccess()
+    let resumed = try await fixtureAcquisition(fixture).download(request: expanded, directoryURL: target, resuming: true)
+    #expect(resumed.state == .downloaded && resumed.sourceRequests == 6)
+    #expect(await fixture.requests().filter { $0.lastPathComponent == "tile-0.glb" }.count == 1)
 }
 
 @Test func archiveSubsetPreservesSharedPayloadsAndRejectsCorruption() async throws

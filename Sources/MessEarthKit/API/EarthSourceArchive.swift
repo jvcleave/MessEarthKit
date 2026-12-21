@@ -185,6 +185,7 @@ public struct EarthSourceArchive: Sendable
         {
             let index = try EarthAcquisitionIndex(directoryURL: staging, creating: candidate)
             let run = try index.begin(request: candidate)
+            try index.inheritMetadataHashes(from: source)
             var ordinal = 0
             try source.forEachPlacement
             { data in
@@ -235,7 +236,7 @@ public struct EarthSourceArchive: Sendable
         }
     }
 
-    private func verifiedSource() throws -> EarthAcquisitionIndex
+    func verifiedSource() throws -> EarthAcquisitionIndex
     {
         let index = try EarthAcquisitionIndex(directoryURL: directoryURL, creating: nil, readOnly: true)
         let current = try index.snapshot()

@@ -119,6 +119,107 @@ final class EarthAcquisitionIndex
         try files.write(data, to: "metadata/\(id).json")
     }
 
+    // Preserve the original hierarchy fingerprints when a crop outlives
+    // its parent. The crop's own placements and payload set remain independent.
+    func inheritMetadataHashes(from source: EarthAcquisitionIndex) throws
+    {
+        try statement("INSERT INTO metadata(id,hash) VALUES(?,?)")
+        { insert in
+            try source.readRows("SELECT id,hash FROM metadata")
+            { row in
+                sqlite3_reset(insert)
+                try bind(source.string(row, 0), insert, 1)
+                try bind(source.string(row, 1), insert, 2)
+                try done(insert)
+            }
+        }
+    }
+
+    private func readRows(_ sql: String, visit: (OpaquePointer) throws -> Void) throws
+    {
+        try statement(sql)
+        { query in
+            while true
+            {
+                try Task.checkCancellation()
+                let result = sqlite3_step(query)
+                if result == SQLITE_DONE { return }
+                guard result == SQLITE_ROW else { throw EarthAcquisitionError.storage }
+                try visit(query)
+            }
+        }
+    }
+
+    // Only ordinals and journal facts enter the connection-local lookup.
+    // Stream one read-only journal at a time, with no open handle per donor
+    // and no persistent links or paths in the destination.
+    func indexSources(_ archives: [EarthSourceArchive]) throws
+    {
+        guard !archives.isEmpty else { return }
+        try execute("CREATE TEMP TABLE reuse (id TEXT, source INTEGER, hash TEXT, bytes INTEGER, PRIMARY KEY(id,source)) WITHOUT ROWID")
+        for (ordinal, archive) in archives.enumerated()
+        {
+            try Task.checkCancellation()
+            guard archive.state == .downloaded, archive.directoryURL != files.directoryURL,
+                  let source = try? archive.verifiedSource() else { continue }
+            try execute("SAVEPOINT donor")
+            do
+            {
+                try statement("INSERT INTO reuse VALUES(?,?,?,?)")
+                { insert in
+                    try source.readRows("SELECT id,hash,0 FROM metadata UNION ALL SELECT id,hash,bytes FROM payloads WHERE completed=1 AND bytes>0")
+                    { row in
+                        sqlite3_reset(insert)
+                        try bind(source.string(row, 0), insert, 1)
+                        try bind(ordinal, insert, 2)
+                        try bind(source.string(row, 1), insert, 3)
+                        try bind(Int(sqlite3_column_int64(row, 2)), insert, 4)
+                        try done(insert)
+                    }
+                }
+            }
+            catch
+            {
+                try execute("ROLLBACK TO donor")
+                try Task.checkCancellation()
+            }
+            try execute("RELEASE donor")
+        }
+    }
+
+    func reusePayload(_ id: String, hierarchy: Set<String>, archives: [EarthSourceArchive], staging: URL) throws -> (bytes: Int, hash: String)?
+    {
+        guard !archives.isEmpty else { return nil }
+        return try statement("SELECT source,hash,bytes FROM reuse WHERE id=? AND bytes>0 ORDER BY source")
+        { query in
+            try bind(id, query, 1)
+            while sqlite3_step(query) == SQLITE_ROW
+            {
+                try Task.checkCancellation()
+                let ordinal = Int(sqlite3_column_int64(query, 0))
+                // The same URI under a revised tileset may serve different bytes.
+                // Check the full active chain, ignoring unrelated branches.
+                guard try hierarchy.allSatisfy({ try matchesMetadata($0, source: ordinal) }) else { continue }
+                let source = EarthAcquisitionFiles(directoryURL: archives[ordinal].directoryURL)
+                let bytes = Int(sqlite3_column_int64(query, 2))
+                let hash = string(query, 1)
+                if try source.copyPayload(id, bytes: bytes, hash: hash, to: staging)
+                { return (bytes, hash) }
+            }
+            return nil
+        }
+    }
+
+    private func matchesMetadata(_ id: String, source: Int) throws -> Bool
+    {
+        try statement("SELECT 1 FROM reuse JOIN metadata USING(id,hash) WHERE id=? AND source=? AND bytes=0")
+        { query in
+            try bind(id, query, 1)
+            try bind(source, query, 2)
+            return sqlite3_step(query) == SQLITE_ROW
+        }
+    }
+
     func payload(_ id: String) throws -> Payload?
     {
         try statement("SELECT bytes,hash,validated_run,completed FROM payloads WHERE id=?")
@@ -173,16 +274,7 @@ final class EarthAcquisitionIndex
 
     private func readTiles(_ sql: String, _ visit: (Data) throws -> Void) throws
     {
-        try statement(sql)
-        { query in
-            while true
-            {
-                let result = sqlite3_step(query)
-                if result == SQLITE_DONE { break }
-                guard result == SQLITE_ROW else { throw EarthAcquisitionError.storage }
-                try visit(Data(string(query, 0).utf8))
-            }
-        }
+        try readRows(sql) { try visit(Data(string($0, 0).utf8)) }
     }
 
     func finish(state: EarthSourceArchive.State, issue: String? = nil) throws
