@@ -9,6 +9,8 @@ public struct EarthUSDZOptimizationProfile: Codable, Equatable, Sendable
     public static let uvMappedBuildingBoxes = Self(geometry: .uvMappedBuildingBoxesV1)
     /// Project prepared surface colors onto the fitted walls and roof.
     public static let texturedBuildingBoxes = Self(geometry: .texturedBuildingBoxesV1)
+    /// Stretch the nearest captured pixel across gaps on the same face.
+    public static let extendedBuildingBoxes = Self(geometry: .extendedBuildingBoxesV1)
     /// Cut out all unobserved pixels, including the underside.
     public static let transparentBuildingBoxes = Self(geometry: .transparentBuildingBoxesV1)
     /// Fill small enclosed gaps before cutting out the remaining unobserved pixels.
@@ -16,7 +18,9 @@ public struct EarthUSDZOptimizationProfile: Codable, Equatable, Sendable
 
     enum BuildingCoverage
     {
-        case neutral, transparent, fillSmallHoles
+        case neutral, extendNearest, transparent, fillSmallHoles
+
+        var usesMask: Bool { self == .transparent || self == .fillSmallHoles }
     }
 
     var buildingCoverage: BuildingCoverage?
@@ -24,6 +28,7 @@ public struct EarthUSDZOptimizationProfile: Codable, Equatable, Sendable
         switch geometry
         {
             case .texturedBuildingBoxesV1: .neutral
+            case .extendedBuildingBoxesV1: .extendNearest
             case .transparentBuildingBoxesV1: .transparent
             case .transparentBuildingBoxesFillingSmallHolesV1: .fillSmallHoles
             default: nil
@@ -40,7 +45,7 @@ public struct EarthUSDZOptimizationProfile: Codable, Equatable, Sendable
     private enum Geometry: String, Codable
     {
         case buildingBoxesV1, uvMappedBuildingBoxesV1, texturedBuildingBoxesV1
-        case transparentBuildingBoxesV1, transparentBuildingBoxesFillingSmallHolesV1
+        case extendedBuildingBoxesV1, transparentBuildingBoxesV1, transparentBuildingBoxesFillingSmallHolesV1
     }
 
     private let geometry: Geometry?

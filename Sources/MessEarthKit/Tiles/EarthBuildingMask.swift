@@ -3,6 +3,67 @@
 /// holes can also borrow opacity, and only in the repair profile.
 enum EarthBuildingMask
 {
+    /// Exact squared Euclidean distance transform. Resolve ties in row-major
+    /// order. Only original observations compete, regardless of fill order.
+    static func extendNearest(to colors: inout [SIMD4<UInt8>], face: EarthBuildingAtlas.Face, stride: Int, observed: (Int) -> Bool) throws
+    {
+        let width = face.width, height = face.height
+        let origin = face.y * stride + face.x
+        var nearestX = [Int](repeating: -1, count: width * height)
+        for y in 0 ..< height
+        {
+            try Task.checkCancellation()
+            let row = y * width
+            var left = -1, right = width
+            for x in 0 ..< width
+            {
+                if observed(origin + y * stride + x) { left = x }
+                nearestX[row + x] = left
+            }
+            for x in (0 ..< width).reversed()
+            {
+                left = nearestX[row + x]
+                if left == x { right = x }
+                if right < width, left == -1 || right - x < x - left { nearestX[row + x] = right }
+            }
+        }
+
+        // In each column the cost of a source row is dx² + (y - row)².
+        // Keep rows in order of the first pixel where each wins. Each row
+        // enters and leaves this list at most once, so work is linear.
+        var winners: [(row: Int, cost: Int, start: Int)] = []
+        for x in 0 ..< width
+        {
+            try Task.checkCancellation()
+            winners.removeAll(keepingCapacity: true)
+            for y in 0 ..< height
+            {
+                let sourceX = nearestX[y * width + x]
+                if sourceX < 0 { continue }
+                let dx = sourceX - x
+                let cost = dx * dx + y * y
+                var start = 0
+                while let previous = winners.last
+                {
+                    let difference = cost - previous.cost
+                    start = difference < 0 ? 0 : difference / (2 * (y - previous.row)) + 1
+                    if start > previous.start { break }
+                    winners.removeLast()
+                }
+                if start < height { winners.append((y, cost, start)) }
+            }
+            if winners.isEmpty { continue }
+            var index = 0
+            for y in 0 ..< height
+            {
+                if index + 1 < winners.count, winners[index + 1].start <= y { index += 1 }
+                let row = winners[index].row
+                let sourceX = nearestX[row * width + x]
+                colors[origin + y * stride + x] = colors[origin + row * stride + sourceX]
+            }
+        }
+    }
+
     static func apply(to colors: inout [SIMD4<UInt8>], face: EarthBuildingAtlas.Face, stride: Int, fillHoles: Bool) throws
     {
         let width = face.width, height = face.height

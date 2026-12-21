@@ -8,7 +8,9 @@ final class EarthBuildingBake
     private let coverage: EarthUSDZOptimizationProfile.BuildingCoverage
     var material: EarthMaterial
     {
-        EarthMaterial(name: "Baked building", baseColor: SIMD4(repeating: 1), baseColorTexture: nil, metallic: 0, roughness: 1, isUnlit: true, isDoubleSided: false, alphaMode: coverage == .neutral ? .opaque : .mask, alphaCutoff: 0.5)
+        // Quick Look reads the mask reliably when color and opacity share
+        // the diffuse texture. Preserve the unlit path for solid deliveries.
+        EarthMaterial(name: "Baked building", baseColor: SIMD4(repeating: 1), baseColorTexture: nil, metallic: 0, roughness: 1, isUnlit: !coverage.usesMask, isDoubleSided: false, alphaMode: coverage.usesMask ? .mask : .opaque, alphaCutoff: 0.5)
     }
 
     private static let neutral = SIMD4<UInt8>(215, 219, 223, 255)
@@ -213,7 +215,7 @@ final class EarthBuildingBake
         let canvas = try canvas(id)
         defer { live[id] = nil }
         let pad = EarthBuildingAtlas.gutter
-        var colors = canvas.samples.map { $0.distance.isFinite || coverage == .neutral ? $0.color : .zero }
+        var colors = canvas.samples.map { $0.distance.isFinite || !coverage.usesMask ? $0.color : .zero }
         for (index, face) in layout.faces.enumerated() where index != 2
         {
             var observed = 0
@@ -227,7 +229,13 @@ final class EarthBuildingBake
             if observed * 2 < face.width * face.height { lowCoverageFaceCount += 1 }
             if coverage != .neutral, observed > 0, observed < face.width * face.height
             {
-                try EarthBuildingMask.apply(to: &colors, face: face, stride: layout.width, fillHoles: coverage == .fillSmallHoles)
+                if coverage == .extendNearest
+                {
+                    try EarthBuildingMask.extendNearest(to: &colors, face: face, stride: layout.width)
+                    { canvas.samples[$0].distance.isFinite }
+                }
+                else
+                { try EarthBuildingMask.apply(to: &colors, face: face, stride: layout.width, fillHoles: coverage == .fillSmallHoles) }
             }
             // Extend the finished color and alpha into the island's own gutter.
             for y in -pad ..< face.height + pad

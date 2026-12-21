@@ -207,7 +207,7 @@ private func texturedBlock() throws -> Data
     return glb
 }
 
-@Test(arguments: [EarthUSDZOptimizationProfile.uvMappedBuildingBoxes, .texturedBuildingBoxes, .transparentBuildingBoxes, .transparentBuildingBoxesFillingSmallHoles])
+@Test(arguments: [EarthUSDZOptimizationProfile.uvMappedBuildingBoxes, .texturedBuildingBoxes, .extendedBuildingBoxes, .transparentBuildingBoxes, .transparentBuildingBoxesFillingSmallHoles])
 func buildingBoxesReopenMappedFaces(profile: EarthUSDZOptimizationProfile) async throws
 {
     let parent = try preparationParent()
@@ -237,8 +237,9 @@ func buildingBoxesReopenMappedFaces(profile: EarthUSDZOptimizationProfile) async
     if !textured { #expect(image == nil); return }
     let texture = try #require(image)
     let pixels = try texture.decodedRGBA8()
-    let masked = profile != .texturedBuildingBoxes
+    let masked = profile == .transparentBuildingBoxes || profile == .transparentBuildingBoxesFillingSmallHoles
     #expect(material.alphaMode == (masked ? .mask : .opaque))
+    #expect(material.isUnlit == !masked)
     #expect(material.alphaCutoff == 0.5)
     let underside = mesh.vertices.filter { $0.normal.y < -0.99 }
     try #require(underside.count == 4)
@@ -304,4 +305,40 @@ func buildingBoxesKeepOpenSilhouettesAndRepairOnlyEnclosedPinholes(repair: Bool)
     #expect(colors[offset(7, 7)] == (repair ? wall : clearWall))
     #expect(colors[offset(10, 10)] == clearWall && colors[offset(12, 12)] == .zero)
     #expect(colors[offset(0, 1)] == wall && colors[offset(-1, 0)] == neighbor)
+}
+
+@Test func buildingBoxesExtendClosestOriginalPixelWithinIsland() throws
+{
+    let layout = EarthBuildingAtlas(.init(center: .zero, axis: SIMD3(1, 0, 0), halfSize: SIMD3(6, 10, 6)))
+    let face = layout.faces[0]
+    func offset(_ x: Int, _ y: Int) -> Int { (y + face.y) * layout.width + face.x + x }
+    let blank = SIMD4<UInt8>(215, 219, 223, 255)
+    var colors = Array(repeating: blank, count: layout.width * layout.height)
+    // Empty rows, equal distances and a gap where Manhattan distance
+    // would pick a different color. The first actual sample matches gray.
+    let samples = [(0, 0), (4, 0), (11, 1), (6, 4), (10, 4), (22, 6), (12, 15), (18, 23), (3, 34), (15, 38)]
+    let observed = Set(samples.map { offset($0.0, $0.1) })
+    for (id, point) in samples.enumerated() where id > 0
+    { colors[offset(point.0, point.1)] = SIMD4(UInt8(id), 20, 50, 255) }
+    let original = colors
+    try EarthBuildingMask.extendNearest(to: &colors, face: face, stride: layout.width, observed: observed.contains)
+    var expected = original
+    for y in 0 ..< face.height
+    {
+        for x in 0 ..< face.width
+        {
+            var best = Int.max
+            for (sx, sy) in samples
+            {
+                let dx = sx - x, dy = sy - y
+                let distance = dx * dx + dy * dy
+                if distance < best
+                {
+                    expected[offset(x, y)] = original[offset(sx, sy)]
+                    best = distance
+                }
+            }
+        }
+    }
+    #expect(colors == expected)
 }

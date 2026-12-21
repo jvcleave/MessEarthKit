@@ -2,8 +2,10 @@
 
 ## Unreleased
 
-- Textured Building Boxes can mask missing coverage with optional repair
-  of small enclosed holes. Both choices preserve the original UV layout.
+- Textured Building Boxes can stretch the nearest pixel on each face or
+  mask missing coverage with optional repair of small enclosed holes.
+  Masked exports use diffuse textures for Quick Look compatibility.
+  All choices preserve the original UV layout.
 
 - Added opt-in [Building Boxes USDZ](docs/TECHNICAL_REFERENCE.md#export-building-boxes)
   for complete captures, with named untextured boxes, version 2 metadata

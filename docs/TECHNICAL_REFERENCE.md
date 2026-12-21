@@ -635,6 +635,7 @@ Choose one of these profiles and pass its `buildingOptions` as the channels.
 | `.buildingBoxes` | Neutral material without UVs or images, as above |
 | `.uvMappedBuildingBoxes` | Neutral material with six separate UV islands per box |
 | `.texturedBuildingBoxes` | Unlit PNG per box with light gray missing areas |
+| `.extendedBuildingBoxes` | Stretch the nearest observed color across gaps |
 | `.transparentBuildingBoxes` | Same UVs with unobserved pixels cut out |
 | `.transparentBuildingBoxesFillingSmallHoles` | Fill small enclosed holes before masking |
 
@@ -651,8 +652,15 @@ A completely empty bake fails. Only textured exports report
 `lowCoverageFaceCount`, the number of walls and roofs with samples for
 less than half their pixels before any repair.
 
+The extended profile copies the nearest measured pixel by squared
+Euclidean distance in each face's own pixel grid. Ties favor the first
+pixel in row-major order. Empty faces and undersides remain light gray.
+The result is stylized and can stretch distant features into streaks.
+
 Both transparent profiles use straight-alpha PNGs with binary coverage
-and a USD opacity threshold of 0.5. Unobserved surfaces, including the
+and a USD opacity threshold of 0.5. They connect color to diffuse and
+opacity to the same texture's alpha for Quick Look compatibility.
+The two solid textured profiles remain unlit. Unobserved surfaces, including the
 underside, are transparent. RGB extends two pixels into the mask within
 each island to limit dark fringes. Optional repair also makes gaps of
 at most nine pixels opaque if they have no path to the island edge,

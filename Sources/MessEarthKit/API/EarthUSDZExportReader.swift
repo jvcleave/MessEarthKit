@@ -65,9 +65,9 @@ public actor EarthUSDZExportReader
                     if let coverage = metadata.optimization?.buildingCoverage
                     {
                         let material = surface.material
-                        let matchesCoverage = coverage == .neutral
-                            ? material.alphaMode == .opaque
-                            : material.alphaMode == .mask && material.alphaCutoff == 0.5
+                        let matchesCoverage = coverage.usesMask
+                            ? material.alphaMode == .mask && material.alphaCutoff == 0.5
+                            : material.alphaMode == .opaque
                         guard surface.texturePath != nil, matchesCoverage else { throw EarthUSDZArchiveReader.invalid() }
                     }
                     if let texture = surface.texturePath
