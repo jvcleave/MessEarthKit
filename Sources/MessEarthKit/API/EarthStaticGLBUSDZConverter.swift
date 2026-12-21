@@ -181,6 +181,8 @@ public enum EarthStaticGLBUSDZConverter
                     maximumErrorMeters: 0,
                     buildingGroundMeters: nil,
                     buildingGroupCount: nil,
+                    footprintCount: nil,
+                    incompleteFootprintCount: nil,
                     incompleteBoxCount: nil,
                     lowCoverageFaceCount: nil
                 )

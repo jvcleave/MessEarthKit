@@ -128,8 +128,8 @@ private func surface(_ x: ClosedRange<Float>, _ z: ClosedRange<Float>, height: F
 }
 
 /// Author a single untextured glTF primitive containing a street plane
-/// and a regular set of disjoint flat roofs, using local Y-up coordinates.
-private func roofGridGLB(count: Int) throws -> Data
+/// and a grid of disjoint or adjoining flat roofs, using local Y-up coordinates.
+private func roofGridGLB(count: Int, courtyard: Bool = false) throws -> Data
 {
     var binary = Data()
     func plane(_ x: Float, _ z: Float, _ half: Float, _ y: Float)
@@ -141,7 +141,14 @@ private func roofGridGLB(count: Int) throws -> Data
         }
     }
     plane(0, 0, 512, 0)
-    for i in 0 ..< count { plane(Float(i % 65 - 32) * 15, Float(i / 65 - 32) * 15, 5, 25) }
+    if courtyard
+    {
+        for x in -1 ... 1
+        {
+            for z in -1 ... 1 where x != 0 || z != 0 { plane(Float(x) * 10, Float(z) * 10, 5, 25) }
+        }
+    }
+    else { for i in 0 ..< count { plane(Float(i % 65 - 32) * 15, Float(i / 65 - 32) * 15, 5, 25) } }
     let vertices = binary.count / 24
     let json: [String: Any] = [
         "asset": ["version": "2.0"], "scene": 0, "scenes": [["nodes": [0]]], "nodes": [["mesh": 0]],
@@ -207,7 +214,9 @@ private func texturedBlock() throws -> Data
     return glb
 }
 
-@Test(arguments: [EarthUSDZOptimizationProfile.uvMappedBuildingBoxes, .texturedBuildingBoxes, .extendedBuildingBoxes, .transparentBuildingBoxes, .transparentBuildingBoxesFillingSmallHoles, .uvMappedSteppedBuildings, .extendedSteppedBuildings])
+@Test(
+    arguments: [EarthUSDZOptimizationProfile.uvMappedBuildingBoxes, .texturedBuildingBoxes, .extendedBuildingBoxes, .transparentBuildingBoxes, .transparentBuildingBoxesFillingSmallHoles, .uvMappedSteppedBuildings, .extendedSteppedBuildings, .extendedExtrudedFootprints, .transparentExtrudedFootprints]
+)
 func buildingBoxesReopenMappedFaces(profile: EarthUSDZOptimizationProfile) async throws
 {
     let parent = try preparationParent()
@@ -243,7 +252,7 @@ func buildingBoxesReopenMappedFaces(profile: EarthUSDZOptimizationProfile) async
     if !textured { #expect(image == nil); return }
     let texture = try #require(image)
     let pixels = try texture.decodedRGBA8()
-    let masked = profile == .transparentBuildingBoxes || profile == .transparentBuildingBoxesFillingSmallHoles
+    let masked = profile == .transparentBuildingBoxes || profile == .transparentBuildingBoxesFillingSmallHoles || profile == .transparentExtrudedFootprints
     #expect(material.alphaMode == (masked ? .mask : .opaque))
     #expect(material.isUnlit == !masked)
     #expect(material.alphaCutoff == 0.5)
@@ -272,7 +281,7 @@ func buildingBoxesReopenMappedFaces(profile: EarthUSDZOptimizationProfile) async
     defer { try? FileManager.default.removeItem(at: root) }
     let boxes = [Float(0), 30].map
     { EarthBuildingBoxes.Box(center: SIMD3($0, 10, 0), axis: SIMD3(1, 0, 0), halfSize: SIMD3(6, 10, 6)) }
-    let bake = EarthBuildingBake(boxes: boxes, staging: root, coverage: .neutral, capacity: 1)
+    let bake = EarthBuildingBake(layouts: boxes.map(EarthBuildingAtlas.init), staging: root, coverage: .neutral, capacity: 1)
     let red = EarthMaterial(name: "Roof", baseColor: SIMD4(1, 0, 0, 1), baseColorTexture: nil, metallic: 0, roughness: 1, isUnlit: true, isDoubleSided: false, alphaMode: .opaque, alphaCutoff: 0.5)
     try bake.consume(surface(-8 ... 38, -8 ... 8, height: 20), material: red)
     // A farther surface arriving after eviction must lose the depth test.
@@ -427,4 +436,75 @@ func buildingBoxesKeepOpenSilhouettesAndRepairOnlyEnclosedPinholes(repair: Bool)
     let top = try #require(result.boxes.last)
     #expect(top.center.y - top.halfSize.y == 75 && top.center.y + top.halfSize.y == 120)
     #expect(result.boxes.allSatisfy { $0.groupID == 1 })
+}
+
+@Test(arguments: [false, true])
+func extrudedFootprintsCloseConcaveAndCourtyardRoofs(courtyard: Bool) throws
+{
+    let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 256, depthMeters: 256)
+    let field = try EarthBuildingBoxes(request: request, residentTiles: 1)
+    try field.consume(surface(-130 ... 130, -130 ... 130, height: 5))
+    try field.consume(surface(-20 ... -10, -20 ... 20, height: 35))
+    try field.consume(surface(-10 ... 20, -20 ... -10, height: 35))
+    if courtyard
+    {
+        try field.consume(surface(10 ... 20, -10 ... 20, height: 35))
+        try field.consume(surface(-10 ... 10, 10 ... 20, height: 35))
+    }
+    let result = try field.fit(extruded: true)
+    try #require(result.count == 1)
+    let mesh = result.mesh(0, mapped: true)
+    var edges: [SIMD3<Float>: [SIMD3<Float>: Int]] = [:]
+    var area: Float = 0
+    for i in stride(from: 0, to: mesh.triangleIndices.count, by: 3)
+    {
+        let tri = mesh.triangleIndices[i ..< i + 3].map { mesh.vertices[Int($0)] }
+        let cross = simd_cross(tri[1].position - tri[0].position, tri[2].position - tri[0].position)
+        #expect(simd_dot(simd_normalize(cross), tri[0].normal) > 0.999)
+        if cross.y > 0 { area += cross.y / 2 }
+        for j in 0 ..< 3 { edges[tri[j].position, default: [:]][tri[(j + 1) % 3].position, default: 0] += 1 }
+    }
+    #expect(area == (courtyard ? 1200 : 700))
+    for (p, neighbors) in edges
+    {
+        for (q, count) in neighbors { #expect(count == 1 && edges[q]?[p] == 1) }
+    }
+    let atlas = result.layout(0)
+    let mask = try #require(try atlas.roofMask())
+    let roof = try #require(atlas.faces.last)
+    #expect(!mask[(roof.height / 2) * roof.width + roof.width / 2])
+    #expect(mask[0])
+}
+
+@Test func extrudedFootprintsReopenCourtyard() async throws
+{
+    let parent = try preparationParent()
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 128, depthMeters: 128)
+    let transform = simd_double4x4(columns: (SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(1, 0, 0, 0), SIMD4(6378137, 0, 0, 1)))
+    let raw = try preparationArchive(parent: parent, count: 1, sourceOverride: roofGridGLB(count: 0, courtyard: true), transformOverride: transform, requestOverride: request)
+    let profile = try EarthPreparationProfile()
+    let collection = try await EarthModelPreparer().prepare(archive: raw, directoryURL: parent.appendingPathComponent("prepared"), profile: profile)
+    let identity = try EarthCaptureIdentity(locationName: "Grid", request: raw.request, detailName: "Standard")
+    let exporter = EarthUSDZExporter()
+    let plan = try await exporter.preflight(collection: collection, destination: profile, options: EarthBuildingBoxes.options, optimization: .extrudedFootprints, identity: identity)
+    #expect(plan.footprintCount == 1 && plan.buildingBoxCount == nil)
+    let result = try await exporter.export(plan: plan, fileURL: parent.appendingPathComponent("courtyard.usdz"))
+    let info = try #require(await exporter.metadata(fileURL: result.fileURL))
+    #expect(info.formatVersion == 3 && info.footprintCount == 1 && info.incompleteFootprintCount == 0)
+    let reopened = try await EarthUSDZExportReader().read(fileURL: result.fileURL)
+    #expect(reopened.triangleCount == 32 && reopened.meshes.first?.name == "Building Footprint 1")
+}
+
+@Test func extrudedFootprintsKeepTowersSeparateOverLowPodium() throws
+{
+    let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 120, depthMeters: 120)
+    let field = try EarthBuildingBoxes(request: request)
+    try field.consume(surface(-60 ... 60, -60 ... 60, height: 0))
+    try field.consume(surface(-40 ... 40, -25 ... 25, height: 18))
+    try field.consume(surface(-35 ... -15, -10 ... 10, height: 95))
+    try field.consume(surface(15 ... 35, -10 ... 10, height: 80))
+    let result = try field.fit(extruded: true)
+    #expect(result.footprints.map(\.roof).sorted() == [80, 95])
+    #expect(result.footprints.allSatisfy { $0.points.allSatisfy { abs($0.x) >= 15 } })
 }

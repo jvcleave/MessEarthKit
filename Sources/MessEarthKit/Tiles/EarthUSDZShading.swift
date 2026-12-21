@@ -50,7 +50,7 @@ enum EarthUSDZShading
         buildingBake: EarthBuildingBake? = nil
     ) throws
     {
-        let shared = optimization?.usesBuildingBoxes == true && buildingBake == nil
+        let shared = optimization?.usesBuildingGeometry == true && buildingBake == nil
         let text = try EarthUSDTextWriter(fileURL)
         try text.write("#usda 1.0\n(\n defaultPrim = \"Model\"\n)\ndef Xform \"Model\" (\n prepend references = @\(geometryName)@\n)\n{\n over \"Geom\"\n {\n")
         for (index, mesh) in meshes.enumerated()

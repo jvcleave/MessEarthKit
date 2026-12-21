@@ -34,6 +34,24 @@ public struct EarthUSDZOptimizationProfile: Codable, Equatable, Sendable
         }
     }
 
+    /// One vertically extruded outline per connected roof mass.
+    public static let extrudedFootprints = Self(geometry: .extrudedFootprintsV1)
+    public static let uvMappedExtrudedFootprints = Self(geometry: .uvMappedExtrudedFootprintsV1)
+    public static let texturedExtrudedFootprints = Self(geometry: .texturedExtrudedFootprintsV1)
+    public static let extendedExtrudedFootprints = Self(geometry: .extendedExtrudedFootprintsV1)
+    public static let transparentExtrudedFootprints = Self(geometry: .transparentExtrudedFootprintsV1)
+    public static let transparentExtrudedFootprintsFillingSmallHoles = Self(geometry: .transparentExtrudedFootprintsFillingSmallHolesV1)
+
+    public var usesExtrudedFootprints: Bool
+    {
+        switch geometry
+        {
+            case .extrudedFootprintsV1, .uvMappedExtrudedFootprintsV1, .texturedExtrudedFootprintsV1,
+                 .extendedExtrudedFootprintsV1, .transparentExtrudedFootprintsV1, .transparentExtrudedFootprintsFillingSmallHolesV1: true
+            default: false
+        }
+    }
+
     enum BuildingCoverage
     {
         case neutral, extendNearest, transparent, fillSmallHoles
@@ -45,25 +63,28 @@ public struct EarthUSDZOptimizationProfile: Codable, Equatable, Sendable
     {
         switch geometry
         {
-            case .texturedBuildingBoxesV1, .texturedSteppedBuildingsV1: .neutral
-            case .extendedBuildingBoxesV1, .extendedSteppedBuildingsV1: .extendNearest
-            case .transparentBuildingBoxesV1, .transparentSteppedBuildingsV1: .transparent
-            case .transparentBuildingBoxesFillingSmallHolesV1, .transparentSteppedBuildingsFillingSmallHolesV1: .fillSmallHoles
+            case .texturedBuildingBoxesV1, .texturedSteppedBuildingsV1, .texturedExtrudedFootprintsV1: .neutral
+            case .extendedBuildingBoxesV1, .extendedSteppedBuildingsV1, .extendedExtrudedFootprintsV1: .extendNearest
+            case .transparentBuildingBoxesV1, .transparentSteppedBuildingsV1, .transparentExtrudedFootprintsV1: .transparent
+            case .transparentBuildingBoxesFillingSmallHolesV1, .transparentSteppedBuildingsFillingSmallHolesV1, .transparentExtrudedFootprintsFillingSmallHolesV1: .fillSmallHoles
             default: nil
         }
     }
 
-    public var usesBuildingBoxes: Bool { geometry != nil }
+    public var usesBuildingBoxes: Bool { geometry != nil && !usesExtrudedFootprints }
+    var usesBuildingGeometry: Bool { geometry != nil }
     public var buildingOptions: EarthExportOptions?
     {
         guard let geometry else { return nil }
-        return EarthExportOptions(includeVertexColors: false, includeTextureCoordinates: geometry != .buildingBoxesV1 && geometry != .steppedBuildingsV1, includeTextures: buildingCoverage != nil)
+        return EarthExportOptions(includeVertexColors: false, includeTextureCoordinates: geometry != .buildingBoxesV1 && geometry != .steppedBuildingsV1 && geometry != .extrudedFootprintsV1, includeTextures: buildingCoverage != nil)
     }
 
     private enum Geometry: String, Codable
     {
         case steppedBuildingsV1, uvMappedSteppedBuildingsV1, texturedSteppedBuildingsV1
+        case extrudedFootprintsV1, uvMappedExtrudedFootprintsV1, texturedExtrudedFootprintsV1
         case extendedSteppedBuildingsV1, transparentSteppedBuildingsV1, transparentSteppedBuildingsFillingSmallHolesV1
+        case extendedExtrudedFootprintsV1, transparentExtrudedFootprintsV1, transparentExtrudedFootprintsFillingSmallHolesV1
         case buildingBoxesV1, uvMappedBuildingBoxesV1, texturedBuildingBoxesV1
         case extendedBuildingBoxesV1, transparentBuildingBoxesV1, transparentBuildingBoxesFillingSmallHolesV1
     }

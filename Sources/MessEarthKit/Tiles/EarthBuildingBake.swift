@@ -38,9 +38,9 @@ final class EarthBuildingBake
     private(set) var lowCoverageFaceCount = 0
     private(set) var hasSamples = false
 
-    init(boxes: [EarthBuildingBoxes.Box], staging: URL, coverage: EarthUSDZOptimizationProfile.BuildingCoverage, capacity: Int = 32)
+    init(layouts: [EarthBuildingAtlas], staging: URL, coverage: EarthUSDZOptimizationProfile.BuildingCoverage, capacity: Int = 32)
     {
-        layouts = boxes.map(EarthBuildingAtlas.init)
+        self.layouts = layouts
         self.staging = staging
         self.coverage = coverage
         self.capacity = max(capacity, 1)
@@ -116,7 +116,7 @@ final class EarthBuildingBake
                     guard length > 0, length.isFinite else { continue }
                     if target == nil { target = try canvas(id) }
                     guard let target else { throw EarthUSDZExportError.storage }
-                    for (faceID, face) in layout.faces.enumerated() where faceID != 2
+                    for face in layout.faces where face.normal.y >= 0
                     {
                         let facing = simd_dot(normal, face.normal)
                         guard (material.isDoubleSided ? abs(facing) : facing) >= 0.30 * length else { continue }
@@ -161,7 +161,6 @@ final class EarthBuildingBake
                 if material.alphaMode == .mask, color.w < material.alphaCutoff { continue }
                 target.samples[index] = Sample(distance: abs(distance), color: SIMD4(Self.encode(color.x), Self.encode(color.y), Self.encode(color.z), 255))
                 target.dirty = true
-                hasSamples = true
             }
         }
     }
@@ -216,17 +215,29 @@ final class EarthBuildingBake
         defer { live[id] = nil }
         let pad = EarthBuildingAtlas.gutter
         var colors = canvas.samples.map { $0.distance.isFinite || !coverage.usesMask ? $0.color : .zero }
-        for (index, face) in layout.faces.enumerated() where index != 2
+        for face in layout.faces where face.normal.y >= 0
         {
-            var observed = 0
+            let mask = face.normal.y > 0 ? try layout.roofMask() : nil
+            var observed = 0, eligible = 0
             let start = face.y * layout.width + face.x
             for y in 0 ..< face.height
             {
                 try Task.checkCancellation()
                 let row = start + y * layout.width
-                for x in 0 ..< face.width where canvas.samples[row + x].distance.isFinite { observed += 1 }
+                for x in 0 ..< face.width
+                {
+                    if mask?[y * face.width + x] == false
+                    {
+                        canvas.samples[row + x] = Sample()
+                        colors[row + x] = coverage.usesMask ? .zero : Self.neutral
+                        continue
+                    }
+                    eligible += 1
+                    if canvas.samples[row + x].distance.isFinite { observed += 1 }
+                }
             }
-            if observed * 2 < face.width * face.height { lowCoverageFaceCount += 1 }
+            if observed > 0 { hasSamples = true }
+            if observed * 2 < eligible { lowCoverageFaceCount += 1 }
             if coverage != .neutral, observed > 0, observed < face.width * face.height
             {
                 if coverage == .extendNearest

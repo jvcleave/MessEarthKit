@@ -719,6 +719,37 @@ the parts of a stack even across layers. There is no new transform hierarchy.
 The reader checks group order, box numbers and the declared group count.
 Older readers may reject the new profiles.
 
+#### Extruded Footprints
+
+Use `.extrudedFootprints`, `.uvMappedExtrudedFootprints`,
+`.texturedExtrudedFootprints`, `.extendedExtrudedFootprints`,
+`.transparentExtrudedFootprints` or
+`.transparentExtrudedFootprintsFillingSmallHoles` with the profile's
+`buildingOptions`. These profiles set `usesExtrudedFootprints`.
+The plan reports `footprintCount` separately from `buildingBoxCount`.
+
+Each connected elevated outline gets a single roof at the 96th percentile
+of its samples. As with Building Boxes, for a mass taller than 38 m the
+worker first looks for distinct upper regions above the greater of 24 m
+or 37% of the height. This can separate towers while omitting a shared
+podium. Outlines estimate roof silhouettes and can differ from street-level
+property boundaries. Use Stepped Buildings for changes in height.
+
+The worker cancels common run edges across the grid, bevels diagonal
+contacts and ignores enclosed voids smaller than 4 m². It simplifies
+rings with an initial 1.5 m tolerance, reducing it if area changes by
+more than 15% or triangulation fails. Courtyards have inward-facing walls
+and openings through both caps. An invalid contour fails the export.
+Each wall, roof and underside gets a separate island when UVs are requested.
+Wall strips share rows above both caps. The footprint mask excludes empty
+corners and courtyards from roof samples and coverage counts.
+
+Version 3 metadata records `footprintCount` and `incompleteFootprintCount`.
+Each mesh has a consecutive name such as `Building Footprint 3`.
+An outline with n corners across all rings and h holes uses 6n vertices
+and 4(n − 1 + h) triangles. The reader verifies the profile, labels,
+layer counts and geometry counts. Older readers may reject these profiles.
+
 ### Convert a delivered static GLB
 
 Call `EarthStaticGLBUSDZConverter.write(_:name:destination:)` on an import
@@ -1178,7 +1209,8 @@ USD viewers choose their own mip generation/filtering. Validate the intended
 viewer when exact sampling is required.
 
 Optimization requires an explicit `EarthUSDZOptimizationProfile`, independently
-of the preparation profile. For [Building Boxes](#export-building-boxes)
+of the preparation profile. For [Building Boxes](#export-building-boxes),
+[Stepped Buildings](#stepped-buildings) and [Extruded Footprints](#extruded-footprints)
 the worker fits new geometry. For ordinary reduction, meshoptimizer 1.3
 performs exact vertex remapping
 over positions and selected output attributes, cache and fetch ordering, and

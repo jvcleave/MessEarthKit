@@ -30,7 +30,7 @@ public actor EarthUSDZExportReader
             guard limits.maximumVertices > 0, limits.maximumNodes > 0,
                   metadata.vertexCount <= limits.maximumVertices, metadata.triangleCount <= limits.maximumVertices,
                   metadata.selectedModels.count <= limits.maximumNodes,
-                  metadata.optimization?.usesBuildingBoxes != true || metadata.triangleCount / 12 <= limits.maximumNodes
+                  (metadata.buildingMeshCount ?? 0) <= limits.maximumNodes
             else { throw EarthImportError.limitExceeded("Exported USDZ geometry or nodes.") }
             // Exact root/reference structure prevents this read contract from
             // accidentally admitting a different composed USD scene.
@@ -53,11 +53,18 @@ public actor EarthUSDZExportReader
                 let parsed = try EarthUSDZAppearanceReader(text: text, geometryName: geometry)
                 let meshNodes = parsed.nodes.keys.filter { $0.hasPrefix("/Model/Geom/Mesh") }
                 guard !meshNodes.isEmpty else { throw EarthUSDZArchiveReader.invalid() }
-                if metadata.optimization?.usesBuildingBoxes == true
+                if let buildingMeshCount = metadata.buildingMeshCount
                 {
                     let offset = (model - 1) * EarthBuildingBoxes.boxesPerLayer
-                    let count = min(EarthBuildingBoxes.boxesPerLayer, metadata.triangleCount / 12 - offset)
+                    let count = min(EarthBuildingBoxes.boxesPerLayer, buildingMeshCount - offset)
                     guard meshNodes.count == count else { throw EarthUSDZArchiveReader.invalid() }
+                    if metadata.footprintCount != nil
+                    {
+                        for index in 0 ..< count
+                        {
+                            guard parsed.nodes["/Model/Geom/Mesh\(index)"]?.displayName == "Building Footprint \(offset + index + 1)" else { throw EarthUSDZArchiveReader.invalid() }
+                        }
+                    }
                     if let groups = metadata.buildingGroupCount
                     {
                         for index in 0 ..< count
@@ -203,6 +210,14 @@ public actor EarthUSDZExportReader
                 }
                 for index in 0 ..< asset.count { try visit(asset.object(at: index)) }
                 let expectedMeshes = appearances.values.reduce(0) { count, appearance in count + appearance.nodes.keys.filter { $0.hasPrefix("/Model/Geom/Mesh") }.count }
+                if let count = metadata.footprintCount
+                {
+                    guard meshes.count == count, vertexCount == metadata.vertexCount, meshes.allSatisfy({ mesh in
+                        let n = mesh.vertices.count / 6
+                        let holes = mesh.triangleIndices.count / 12 - (n - 1)
+                        return n >= 3 && mesh.vertices.count.isMultiple(of: 6) && mesh.triangleIndices.count.isMultiple(of: 12) && holes >= 0 && holes + 1 <= n / 3
+                    }) else { throw EarthUSDZArchiveReader.invalid() }
+                }
                 if metadata.optimization?.usesBuildingBoxes == true
                 {
                     guard meshes.count == metadata.triangleCount / 12, meshes.allSatisfy({ $0.triangleIndices.count == 36 }) else { throw EarthUSDZArchiveReader.invalid() }

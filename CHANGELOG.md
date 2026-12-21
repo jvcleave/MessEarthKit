@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added [Extruded Footprints USDZ](docs/TECHNICAL_REFERENCE.md#extruded-footprints)
+  with concave roof silhouettes, courtyard openings, per-wall UVs and all
+  four texture coverage choices. Version 3 records footprint counts.
+
 - Added [Stepped Buildings USDZ](docs/TECHNICAL_REFERENCE.md#stepped-buildings)
   with shared podiums, tower setbacks and group IDs across layers.
   All six Building Boxes appearance choices are available.

@@ -36,9 +36,93 @@ struct EarthBuildingAtlas
     let minimum: SIMD3<Float>
     let maximum: SIMD3<Float>
 
+    private let outline: EarthFootprint?
+
+    // Pack wall strips into rows, reserving the last row for both caps.
+    // Shrink the common texel density for long or intricate perimeters.
+    init(_ footprint: EarthFootprint)
+    {
+        outline = footprint
+        let up = SIMD3<Float>(0, 1, 0)
+        let low = footprint.points.reduce(SIMD2<Float>(repeating: .infinity), simd_min)
+        let high = footprint.points.reduce(SIMD2<Float>(repeating: -.infinity), simd_max)
+        let size = high - low
+        let rise = footprint.roof - footprint.ground
+        minimum = SIMD3(low.x, footprint.ground, low.y) - SIMD3(repeating: 2)
+        maximum = SIMD3(high.x, footprint.roof, high.y) + SIMD3(repeating: 2)
+        let pad = Self.gutter
+        var scale: Float = 2
+        var packed: [Face] = []
+        var w = 0, h = 0
+        repeat
+        {
+            packed.removeAll(keepingCapacity: true)
+            func pixels(_ value: Float) -> Int { max(4, Int((value * scale).rounded())) }
+            let wallHeight = pixels(rise)
+            var x = pad, y = pad
+            w = 0
+            for i in footprint.points.indices
+            {
+                let a = footprint.position(i, at: footprint.ground)
+                let b = footprint.position(footprint.next[i], at: footprint.ground)
+                let length = simd_distance(a, b), right = (a - b) / length
+                let wallWidth = pixels(length)
+                if x > pad, x + wallWidth + pad > 512 { x = pad; y += wallHeight + 2 * pad }
+                packed.append(Face(center: (a + b) / 2 + up * (rise / 2), normal: simd_cross(right, up), right: right, down: -up, meters: SIMD2(length, rise), x: x, y: y, width: wallWidth, height: wallHeight, reach: 4))
+                x += wallWidth + 2 * pad
+                w = max(w, x - pad)
+            }
+            y += wallHeight + 2 * pad
+            let mid = (low + high) / 2
+            let capWidth = pixels(size.x), capHeight = pixels(size.y)
+            for top in [false, true]
+            {
+                packed.append(
+                    Face(center: SIMD3(mid.x, top ? footprint.roof : footprint.ground, mid.y), normal: top ? up : -up, right: SIMD3(1, 0, 0), down: SIMD3(0, 0, top ? 1 : -1), meters: size, x: top ? pad : capWidth + 3 * pad, y: y, width: capWidth, height: capHeight, reach: min(24, rise * 0.325))
+                )
+            }
+            w = max(w, 2 * capWidth + 4 * pad)
+            h = y + capHeight + pad
+            scale *= 0.8
+        }
+        while max(w, h) > 512 && (packed.contains { $0.width > 4 || $0.height > 4 })
+        width = w
+        height = h
+        faces = packed
+    }
+
+    // Exclude courtyards and outside corners from roof observations and
+    // coverage statistics. The rectangular island can extend past the cap.
+    func roofMask() throws -> [Bool]?
+    {
+        guard let outline, let roof = faces.last else { return nil }
+        let points = outline.points.map { roof.project(SIMD3($0.x, outline.roof, $0.y)) }
+        var mask = Array(repeating: false, count: roof.width * roof.height)
+        for row in 0 ..< roof.height
+        {
+            try Task.checkCancellation()
+            let y = Float(row) + 0.5
+            var cuts: [Float] = []
+            for i in points.indices
+            {
+                let a = points[i], b = points[outline.next[i]]
+                if (a.y > y) != (b.y > y) { cuts.append(a.x + (b.x - a.x) * ((y - a.y) / (b.y - a.y))) }
+            }
+            cuts.sort()
+            var cursor = 0
+            for x in 0 ..< roof.width
+            {
+                while cursor < cuts.count, cuts[cursor] <= Float(x) + 0.5 { cursor += 1 }
+                mask[row * roof.width + x] = !cursor.isMultiple(of: 2)
+            }
+        }
+        return mask
+    }
+
     init(_ box: EarthBuildingBoxes.Box)
     {
         let up = SIMD3<Float>(0, 1, 0)
+        outline = nil
         let z = simd_cross(box.axis, up)
         let axes = [box.axis, up, z]
         let size = box.halfSize * 2

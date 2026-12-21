@@ -99,6 +99,20 @@ final class EarthBuildingBoxes
     struct Result: Sendable
     {
         let boxes: [Box]
+        let footprints: [EarthFootprint]
+        var count: Int { boxes.count + footprints.count }
+        var vertexCount: Int { footprints.reduce(boxes.count * 24) { $0 + $1.vertexCount } }
+        var triangleCount: Int { footprints.reduce(boxes.count * 12) { $0 + $1.triangleCount } }
+
+        func layout(_ id: Int) -> EarthBuildingAtlas
+        { footprints.isEmpty ? EarthBuildingAtlas(boxes[id]) : EarthBuildingAtlas(footprints[id]) }
+
+        func mesh(_ id: Int, mapped: Bool) -> EarthMesh
+        {
+            let atlas = mapped ? layout(id) : nil
+            return footprints.isEmpty ? boxes[id].mesh(id: id, atlas: atlas) : footprints[id].mesh(id: id, atlas: atlas)
+        }
+
         let ground: Float
         let incomplete: Int
     }
@@ -130,12 +144,13 @@ final class EarthBuildingBoxes
         }
     }
 
-    func fit(stepped: Bool = false) throws -> Result
+    func fit(stepped: Bool = false, extruded: Bool = false) throws -> Result
     {
         try Task.checkCancellation()
         let keys = grid.keys
         let ground = try streetLevel(keys)
         var boxes: [Box] = []
+        var footprints: [EarthFootprint] = []
         var incomplete = 0
         var group = 0
         for key in keys
@@ -172,28 +187,40 @@ final class EarthBuildingBoxes
                     continue
                 }
                 let high = try mass.roofHeight()
-                let start = boxes.count
+                let start = boxes.count + footprints.count
+                func append(_ region: Region, roof: Float) throws
+                {
+                    if extruded
+                    {
+                        var contour = EarthFootprintContour()
+                        var clipped = false
+                        for run in region.spans
+                        {
+                            try Task.checkCancellation()
+                            contour.append(left: run.left, right: run.right, row: run.row)
+                            if !clipped { clipped = try touchesGap(run) }
+                        }
+                        let origin = SIMD2(Double(width), Double(depth)) / 2
+                        footprints.append(try EarthFootprint(contour: contour, origin: origin, east: east * Self.step, south: south * Self.step, ground: ground, roof: roof))
+                        if clipped { incomplete += 1 }
+                    }
+                    else if let fit = try fitted(region, ground: ground, roof: roof)
+                    {
+                        boxes.append(fit.box)
+                        if fit.clipped { incomplete += 1 }
+                    }
+                }
                 if high - ground > 38
                 {
                     let cut = ground + max(24, (high - ground) * 0.37)
                     try visitUpperRegions(mass, cut: cut, mark: 2)
-                    { tower in
-                        if let fit = try fitted(tower, ground: ground, roof: tower.roofHeight())
-                        {
-                            boxes.append(fit.box)
-                            if fit.clipped { incomplete += 1 }
-                        }
-                    }
+                    { tower in try append(tower, roof: tower.roofHeight()) }
                 }
-                if boxes.count == start, let fit = try fitted(mass, ground: ground, roof: high)
-                {
-                    boxes.append(fit.box)
-                    if fit.clipped { incomplete += 1 }
-                }
+                if boxes.count + footprints.count == start { try append(mass, roof: high) }
             }
         }
-        guard !boxes.isEmpty else { throw EarthUSDZExportError.requirements(["No building masses found. Choose an area with taller buildings and visible ground."]) }
-        return Result(boxes: boxes, ground: ground, incomplete: incomplete)
+        guard !boxes.isEmpty || !footprints.isEmpty else { throw EarthUSDZExportError.requirements(["No building masses found. Choose an area with taller buildings and visible ground."]) }
+        return Result(boxes: boxes, footprints: footprints, ground: ground, incomplete: incomplete)
     }
 
     private func visitUpperRegions(_ mass: Region, cut: Float, mark: UInt8, visit: (Region) throws -> Void) throws
