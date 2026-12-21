@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.6.0
 
 - Source acquisition accepts completed archives for incremental downloads.
   It reuses verified matching GLBs across overlapping selections and can
