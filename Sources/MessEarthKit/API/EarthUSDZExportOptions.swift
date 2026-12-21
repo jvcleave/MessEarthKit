@@ -9,14 +9,40 @@ public struct EarthUSDZOptimizationProfile: Codable, Equatable, Sendable
     public static let uvMappedBuildingBoxes = Self(geometry: .uvMappedBuildingBoxesV1)
     /// Project prepared surface colors onto the fitted walls and roof.
     public static let texturedBuildingBoxes = Self(geometry: .texturedBuildingBoxesV1)
+    /// Cut out all unobserved pixels, including the underside.
+    public static let transparentBuildingBoxes = Self(geometry: .transparentBuildingBoxesV1)
+    /// Fill small enclosed gaps before cutting out the remaining unobserved pixels.
+    public static let transparentBuildingBoxesFillingSmallHoles = Self(geometry: .transparentBuildingBoxesFillingSmallHolesV1)
+
+    enum BuildingCoverage
+    {
+        case neutral, transparent, fillSmallHoles
+    }
+
+    var buildingCoverage: BuildingCoverage?
+    {
+        switch geometry
+        {
+            case .texturedBuildingBoxesV1: .neutral
+            case .transparentBuildingBoxesV1: .transparent
+            case .transparentBuildingBoxesFillingSmallHolesV1: .fillSmallHoles
+            default: nil
+        }
+    }
+
     public var usesBuildingBoxes: Bool { geometry != nil }
     public var buildingOptions: EarthExportOptions?
     {
         guard let geometry else { return nil }
-        return EarthExportOptions(includeVertexColors: false, includeTextureCoordinates: geometry != .buildingBoxesV1, includeTextures: geometry == .texturedBuildingBoxesV1)
+        return EarthExportOptions(includeVertexColors: false, includeTextureCoordinates: geometry != .buildingBoxesV1, includeTextures: buildingCoverage != nil)
     }
 
-    private enum Geometry: String, Codable { case buildingBoxesV1, uvMappedBuildingBoxesV1, texturedBuildingBoxesV1 }
+    private enum Geometry: String, Codable
+    {
+        case buildingBoxesV1, uvMappedBuildingBoxesV1, texturedBuildingBoxesV1
+        case transparentBuildingBoxesV1, transparentBuildingBoxesFillingSmallHolesV1
+    }
+
     private let geometry: Geometry?
     public let triangleFraction: Float
     public let maximumErrorMeters: Float

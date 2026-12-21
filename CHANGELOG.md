@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Textured Building Boxes can mask missing coverage with optional repair
+  of small enclosed holes. Both choices preserve the original UV layout.
+
 - Added opt-in [Building Boxes USDZ](docs/TECHNICAL_REFERENCE.md#export-building-boxes)
   for complete captures, with named untextured boxes, version 2 metadata
   and reader support. Ordinary and reduced USDZ keep version 1.

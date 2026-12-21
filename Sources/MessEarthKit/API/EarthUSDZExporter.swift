@@ -76,7 +76,7 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
         }
         else if formatVersion != 1 || buildingGroundMeters != nil || incompleteBoxCount != nil
         { throw EarthUSDZExportError.sourceChanged }
-        if optimization == .texturedBuildingBoxes
+        if optimization?.buildingCoverage != nil
         {
             guard let lowCoverageFaceCount, (0 ... triangleCount / 12 * 5).contains(lowCoverageFaceCount)
             else { throw EarthUSDZExportError.sourceChanged }
@@ -251,8 +251,8 @@ public actor EarthUSDZExporter
         {
             try FileManager.default.createDirectory(at: staging.appendingPathComponent("textures"), withIntermediateDirectories: true)
             let bake: EarthBuildingBake?
-            if let buildings = plan.buildings, plan.options.includeTextures
-            { bake = EarthBuildingBake(boxes: buildings.boxes, staging: staging) }
+            if let buildings = plan.buildings, let coverage = plan.optimization?.buildingCoverage
+            { bake = EarthBuildingBake(boxes: buildings.boxes, staging: staging, coverage: coverage) }
             else { bake = nil }
             var textures: [String: URL] = [:]
             var payloads: [(name: String, url: URL)] = []
@@ -332,7 +332,7 @@ public actor EarthUSDZExporter
                         vertices = try EarthCaptureGeometryEstimate.sum(vertices, count)
                         try EarthUSDZShading.write(
                             meshes: meshes,
-                            materials: [bake == nil ? EarthBuildingBoxes.material : EarthBuildingBake.material],
+                            materials: [bake?.material ?? EarthBuildingBoxes.material],
                             geometryName: geometry.lastPathComponent,
                             preserveGLBAttributes: true,
                             options: plan.options,

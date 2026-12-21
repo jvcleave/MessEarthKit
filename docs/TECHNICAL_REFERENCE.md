@@ -634,7 +634,9 @@ Choose one of these profiles and pass its `buildingOptions` as the channels.
 | --- | --- |
 | `.buildingBoxes` | Neutral material without UVs or images, as above |
 | `.uvMappedBuildingBoxes` | Neutral material with six separate UV islands per box |
-| `.texturedBuildingBoxes` | Same UVs with an embedded unlit PNG atlas per box |
+| `.texturedBuildingBoxes` | Unlit PNG per box with light gray missing areas |
+| `.transparentBuildingBoxes` | Same UVs with unobserved pixels cut out |
+| `.transparentBuildingBoxesFillingSmallHoles` | Fill small enclosed holes before masking |
 
 The four walls run upright across the first row. The roof and underside
 occupy the second. Each box uses its own UV space. Padding extends each
@@ -645,14 +647,24 @@ closest accepted sample to each face. It combines prepared base colors,
 vertex colors and image samples. Nearest or linear magnification and wrap
 modes apply at the source level without mipmaps. Blended source materials
 in the projection area are unsupported. Masked samples below cutoff drop out.
-Undersides and missing samples stay light gray. A completely empty bake
-fails. Only textured exports report `lowCoverageFaceCount`, the number
-of walls and roofs with samples for less than half their pixels.
+A completely empty bake fails. Only textured exports report
+`lowCoverageFaceCount`, the number of walls and roofs with samples for
+less than half their pixels before any repair.
+
+Both transparent profiles use straight-alpha PNGs with binary coverage
+and a USD opacity threshold of 0.5. Unobserved surfaces, including the
+underside, are transparent. RGB extends two pixels into the mask within
+each island to limit dark fringes. Optional repair also makes gaps of
+at most nine pixels opaque if they have no path to the island edge,
+including diagonals. It copies the closest surrounding colors in two
+one-pixel passes. Large voids remain open and may reveal other surfaces
+from some angles. Triangle counts, bounds and the UV layout stay fixed.
+
 Baking holds up to 32 depth and color buffers in memory, paging others
 to the temporary export directory. Allow up to 2 MiB per spilled box
 in addition to the staged output.
 
-All three profiles write version 2 metadata. Source selections,
+All building profiles write version 2 metadata. Source selections,
 origin and attribution describe the entire input. The plan stores fitted
 dimensions, orientation and placement. During writing, the worker expands up
 to 4,096 boxes per output layer, numbered consecutively from model 1 in a

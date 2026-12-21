@@ -5,7 +5,12 @@ import simd
 /// fingerprints are checked. Only recently used depth/color buffers stay live.
 final class EarthBuildingBake
 {
-    static let material = EarthMaterial(name: "Baked building", baseColor: SIMD4(repeating: 1), baseColorTexture: nil, metallic: 0, roughness: 1, isUnlit: true, isDoubleSided: false, alphaMode: .opaque, alphaCutoff: 0.5)
+    private let coverage: EarthUSDZOptimizationProfile.BuildingCoverage
+    var material: EarthMaterial
+    {
+        EarthMaterial(name: "Baked building", baseColor: SIMD4(repeating: 1), baseColorTexture: nil, metallic: 0, roughness: 1, isUnlit: true, isDoubleSided: false, alphaMode: coverage == .neutral ? .opaque : .mask, alphaCutoff: 0.5)
+    }
+
     private static let neutral = SIMD4<UInt8>(215, 219, 223, 255)
 
     private struct Sample
@@ -31,10 +36,11 @@ final class EarthBuildingBake
     private(set) var lowCoverageFaceCount = 0
     private(set) var hasSamples = false
 
-    init(boxes: [EarthBuildingBoxes.Box], staging: URL, capacity: Int = 32)
+    init(boxes: [EarthBuildingBoxes.Box], staging: URL, coverage: EarthUSDZOptimizationProfile.BuildingCoverage, capacity: Int = 32)
     {
         layouts = boxes.map(EarthBuildingAtlas.init)
         self.staging = staging
+        self.coverage = coverage
         self.capacity = max(capacity, 1)
     }
 
@@ -207,26 +213,32 @@ final class EarthBuildingBake
         let canvas = try canvas(id)
         defer { live[id] = nil }
         let pad = EarthBuildingAtlas.gutter
-        var colors = canvas.samples.map(\.color)
+        var colors = canvas.samples.map { $0.distance.isFinite || coverage == .neutral ? $0.color : .zero }
         for (index, face) in layout.faces.enumerated() where index != 2
         {
             var observed = 0
-            for y in -pad ..< face.height + pad
+            let start = face.y * layout.width + face.x
+            for y in 0 ..< face.height
             {
                 try Task.checkCancellation()
-                for x in -pad ..< face.width + pad
-                {
-                    let sx = min(max(x, 0), face.width - 1), sy = min(max(y, 0), face.height - 1)
-                    let sample = (face.y + sy) * layout.width + face.x + sx
-                    let output = (face.y + y) * layout.width + face.x + x
-                    if canvas.samples[sample].distance.isFinite
-                    {
-                        colors[output] = canvas.samples[sample].color
-                        if x == sx, y == sy { observed += 1 }
-                    }
-                }
+                let row = start + y * layout.width
+                for x in 0 ..< face.width where canvas.samples[row + x].distance.isFinite { observed += 1 }
             }
             if observed * 2 < face.width * face.height { lowCoverageFaceCount += 1 }
+            if coverage != .neutral, observed > 0, observed < face.width * face.height
+            {
+                try EarthBuildingMask.apply(to: &colors, face: face, stride: layout.width, fillHoles: coverage == .fillSmallHoles)
+            }
+            // Extend the finished color and alpha into the island's own gutter.
+            for y in -pad ..< face.height + pad
+            {
+                let sy = min(max(y, 0), face.height - 1)
+                for x in -pad ..< face.width + pad where y != sy || x < 0 || x >= face.width
+                {
+                    let sx = min(max(x, 0), face.width - 1)
+                    colors[start + y * layout.width + x] = colors[start + sy * layout.width + sx]
+                }
+            }
         }
         let bytes = colors.withUnsafeBytes { Data($0) }
         let png = try EarthTextureRaster.png(pixels: bytes, outputWidth: layout.width, outputHeight: layout.height)

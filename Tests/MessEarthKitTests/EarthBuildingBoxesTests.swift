@@ -207,7 +207,7 @@ private func texturedBlock() throws -> Data
     return glb
 }
 
-@Test(arguments: [EarthUSDZOptimizationProfile.uvMappedBuildingBoxes, .texturedBuildingBoxes])
+@Test(arguments: [EarthUSDZOptimizationProfile.uvMappedBuildingBoxes, .texturedBuildingBoxes, .transparentBuildingBoxes, .transparentBuildingBoxesFillingSmallHoles])
 func buildingBoxesReopenMappedFaces(profile: EarthUSDZOptimizationProfile) async throws
 {
     let parent = try preparationParent()
@@ -222,7 +222,7 @@ func buildingBoxesReopenMappedFaces(profile: EarthUSDZOptimizationProfile) async
     let plan = try await exporter.preflight(collection: collection, destination: destination, options: options, optimization: profile, identity: identity)
     let result = try await exporter.export(plan: plan, fileURL: parent.appendingPathComponent("mapped.usdz"))
     let metadata = try #require(await exporter.metadata(fileURL: result.fileURL))
-    let textured = profile == .texturedBuildingBoxes
+    let textured = profile != .uvMappedBuildingBoxes
     #expect(metadata.optimization == profile && metadata.options == options)
     #expect(metadata.lowCoverageFaceCount == (textured ? 0 : nil))
     #expect(result.textureCount == (textured ? 1 : 0))
@@ -232,10 +232,19 @@ func buildingBoxesReopenMappedFaces(profile: EarthUSDZOptimizationProfile) async
     let uvs = mesh.vertices.map(\.textureCoordinate)
     #expect(Set(uvs).count == 24)
     #expect(uvs.allSatisfy { $0.x > 0 && $0.x < 1 && $0.y > 0 && $0.y < 1 })
-    let image = restored.materials[mesh.materialIndex].baseColorTexture
+    let material = restored.materials[mesh.materialIndex]
+    let image = material.baseColorTexture
     if !textured { #expect(image == nil); return }
     let texture = try #require(image)
     let pixels = try texture.decodedRGBA8()
+    let masked = profile != .texturedBuildingBoxes
+    #expect(material.alphaMode == (masked ? .mask : .opaque))
+    #expect(material.alphaCutoff == 0.5)
+    let underside = mesh.vertices.filter { $0.normal.y < -0.99 }
+    try #require(underside.count == 4)
+    let bottom = underside.map(\.textureCoordinate).reduce(.zero, +) / 4
+    let offset = 4 * (Int(bottom.y * Float(texture.height)) * texture.width + Int(bottom.x * Float(texture.width)))
+    #expect(pixels[offset + 3] == (masked ? 0 : 255))
     let front = mesh.vertices.filter { $0.normal.z > 0.99 }
     try #require(front.count == 4)
     let middle = front.map(\.textureCoordinate).reduce(.zero, +) / 4
@@ -245,7 +254,7 @@ func buildingBoxesReopenMappedFaces(profile: EarthUSDZOptimizationProfile) async
         let index = 4 * (Int(uv.y * Float(texture.height)) * texture.width + Int(uv.x * Float(texture.width)))
         let top = vertex.position.y > 10, left = vertex.position.x < 0
         let expected: [UInt8] = top ? (left ? [255, 0, 0] : [0, 255, 0]) : (left ? [0, 0, 255] : [255, 255, 0])
-        #expect(Array(pixels[index ..< index + 3]) == expected)
+        #expect(Array(pixels[index ..< index + 4]) == expected + [255])
     }
 }
 
@@ -256,11 +265,11 @@ func buildingBoxesReopenMappedFaces(profile: EarthUSDZOptimizationProfile) async
     defer { try? FileManager.default.removeItem(at: root) }
     let boxes = [Float(0), 30].map
     { EarthBuildingBoxes.Box(center: SIMD3($0, 10, 0), axis: SIMD3(1, 0, 0), halfSize: SIMD3(6, 10, 6)) }
-    let bake = EarthBuildingBake(boxes: boxes, staging: root, capacity: 1)
+    let bake = EarthBuildingBake(boxes: boxes, staging: root, coverage: .neutral, capacity: 1)
     let red = EarthMaterial(name: "Roof", baseColor: SIMD4(1, 0, 0, 1), baseColorTexture: nil, metallic: 0, roughness: 1, isUnlit: true, isDoubleSided: false, alphaMode: .opaque, alphaCutoff: 0.5)
     try bake.consume(surface(-8 ... 38, -8 ... 8, height: 20), material: red)
     // A farther surface arriving after eviction must lose the depth test.
-    try bake.consume(surface(-8 ... 38, -8 ... 8, height: 18), material: EarthBuildingBake.material)
+    try bake.consume(surface(-8 ... 38, -8 ... 8, height: 18), material: bake.material)
     for id in boxes.indices
     {
         let atlas = EarthBuildingAtlas(boxes[id])
@@ -270,4 +279,29 @@ func buildingBoxesReopenMappedFaces(profile: EarthUSDZOptimizationProfile) async
         #expect(Array(image[offset ..< offset + 4]) == [255, 0, 0, 255])
     }
     #expect(bake.lowCoverageFaceCount == 8)
+}
+
+@Test(arguments: [false, true])
+func buildingBoxesKeepOpenSilhouettesAndRepairOnlyEnclosedPinholes(repair: Bool) throws
+{
+    let layout = EarthBuildingAtlas(.init(center: .zero, axis: SIMD3(1, 0, 0), halfSize: SIMD3(6, 10, 6)))
+    let face = layout.faces[0]
+    let wall = SIMD4<UInt8>(215, 219, 223, 255)
+    let neighbor = SIMD4<UInt8>(255, 0, 0, 255)
+    var colors = Array(repeating: neighbor, count: layout.width * layout.height)
+    func offset(_ x: Int, _ y: Int) -> Int { (y + face.y) * layout.width + face.x + x }
+    for y in 0 ..< face.height
+    {
+        for x in 0 ..< face.width { colors[offset(x, y)] = wall }
+    }
+    // A diagonal path to the border, a 3x3 pinhole and a wider gap.
+    for i in 0 ... 3 { colors[offset(i, i)] = .zero }
+    for y in 6 ... 8 { for x in 6 ... 8 { colors[offset(x, y)] = .zero } }
+    for y in 10 ... 14 { for x in 10 ... 14 { colors[offset(x, y)] = .zero } }
+    try EarthBuildingMask.apply(to: &colors, face: face, stride: layout.width, fillHoles: repair)
+    let clearWall = SIMD4<UInt8>(215, 219, 223, 0)
+    #expect(colors[offset(0, 0)] == clearWall && colors[offset(3, 3)] == clearWall)
+    #expect(colors[offset(7, 7)] == (repair ? wall : clearWall))
+    #expect(colors[offset(10, 10)] == clearWall && colors[offset(12, 12)] == .zero)
+    #expect(colors[offset(0, 1)] == wall && colors[offset(-1, 0)] == neighbor)
 }

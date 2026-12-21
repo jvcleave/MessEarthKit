@@ -62,8 +62,14 @@ public actor EarthUSDZExportReader
                 {
                     guard let ordinal = Int(path.dropFirst("/Model/Geom/Mesh".count)) else { throw EarthUSDZArchiveReader.invalid() }
                     let surface = try parsed.surface(mesh: ordinal, options: metadata.options)
-                    if metadata.optimization == .texturedBuildingBoxes, surface.texturePath == nil
-                    { throw EarthUSDZArchiveReader.invalid() }
+                    if let coverage = metadata.optimization?.buildingCoverage
+                    {
+                        let material = surface.material
+                        let matchesCoverage = coverage == .neutral
+                            ? material.alphaMode == .opaque
+                            : material.alphaMode == .mask && material.alphaCutoff == 0.5
+                        guard surface.texturePath != nil, matchesCoverage else { throw EarthUSDZArchiveReader.invalid() }
+                    }
                     if let texture = surface.texturePath
                     {
                         let suffix = texture.hasSuffix(".png") ? ".png" : texture.hasSuffix(".jpg") ? ".jpg" : ""
