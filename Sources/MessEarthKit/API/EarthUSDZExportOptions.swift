@@ -5,8 +5,18 @@ public struct EarthUSDZOptimizationProfile: Codable, Equatable, Sendable
 {
     /// Fixed untextured profile. Ordinary mesh reduction settings do not apply.
     public static let buildingBoxes = Self(geometry: .buildingBoxesV1)
-    public var usesBuildingBoxes: Bool { geometry == .buildingBoxesV1 }
-    private enum Geometry: String, Codable { case buildingBoxesV1 }
+    /// Six independent UV islands per box, with no image files.
+    public static let uvMappedBuildingBoxes = Self(geometry: .uvMappedBuildingBoxesV1)
+    /// Project prepared surface colors onto the fitted walls and roof.
+    public static let texturedBuildingBoxes = Self(geometry: .texturedBuildingBoxesV1)
+    public var usesBuildingBoxes: Bool { geometry != nil }
+    public var buildingOptions: EarthExportOptions?
+    {
+        guard let geometry else { return nil }
+        return EarthExportOptions(includeVertexColors: false, includeTextureCoordinates: geometry != .buildingBoxesV1, includeTextures: geometry == .texturedBuildingBoxesV1)
+    }
+
+    private enum Geometry: String, Codable { case buildingBoxesV1, uvMappedBuildingBoxesV1, texturedBuildingBoxesV1 }
     private let geometry: Geometry?
     public let triangleFraction: Float
     public let maximumErrorMeters: Float

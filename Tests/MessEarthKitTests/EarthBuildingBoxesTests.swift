@@ -186,3 +186,88 @@ private func roofGridGLB(count: Int) throws -> Data
     #expect(reopened.meshes.count == 4097 && reopened.identity == identity)
     #expect(Set(reopened.meshes.map(\.name)) == Set((1 ... 4097).map { "Building Box \($0)" }))
 }
+
+// Reuse the authored orientation fixture's red/green/blue/yellow image and
+// nearest sampler on the building faces as well as the ground.
+private func texturedBlock() throws -> Data
+{
+    var glb = try #require(precheckFixtureResources(flatNormals: false)["/v1/3dtiles/block.glb"])
+    let length = Int(glb.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: 12, as: UInt32.self)) })
+    let range = 20 ..< 20 + length
+    var json = try #require(JSONSerialization.jsonObject(with: glb.subdata(in: range)) as? [String: Any])
+    var materials = try #require(json["materials"] as? [[String: Any]])
+    materials[1] = materials[0]
+    json["materials"] = materials
+    var encoded = try JSONSerialization.data(withJSONObject: json, options: [.sortedKeys, .withoutEscapingSlashes])
+    while !encoded.count.isMultiple(of: 4) { encoded.append(32) }
+    glb.replaceSubrange(range, with: encoded)
+    let total = UInt32(glb.count).littleEndian
+    withUnsafeBytes(of: total) { glb.replaceSubrange(8 ..< 12, with: $0) }
+    withUnsafeBytes(of: UInt32(encoded.count).littleEndian) { glb.replaceSubrange(12 ..< 16, with: $0) }
+    return glb
+}
+
+@Test(arguments: [EarthUSDZOptimizationProfile.uvMappedBuildingBoxes, .texturedBuildingBoxes])
+func buildingBoxesReopenMappedFaces(profile: EarthUSDZOptimizationProfile) async throws
+{
+    let parent = try preparationParent()
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let transform = simd_double4x4(columns: (SIMD4(0, 6, 0, 0), SIMD4(0, 0, 6, 0), SIMD4(25, 0, 0, 0), SIMD4(6378124.5, -18, -18, 1)))
+    let raw = try preparationArchive(parent: parent, count: 1, sourceOverride: texturedBlock(), transformOverride: transform)
+    let destination = try EarthPreparationProfile()
+    let collection = try await EarthModelPreparer().prepare(archive: raw, directoryURL: parent.appendingPathComponent("prepared"), profile: destination)
+    let identity = try EarthCaptureIdentity(locationName: "Mapped", request: raw.request, detailName: "Standard")
+    let options = try #require(profile.buildingOptions)
+    let exporter = EarthUSDZExporter()
+    let plan = try await exporter.preflight(collection: collection, destination: destination, options: options, optimization: profile, identity: identity)
+    let result = try await exporter.export(plan: plan, fileURL: parent.appendingPathComponent("mapped.usdz"))
+    let metadata = try #require(await exporter.metadata(fileURL: result.fileURL))
+    let textured = profile == .texturedBuildingBoxes
+    #expect(metadata.optimization == profile && metadata.options == options)
+    #expect(metadata.lowCoverageFaceCount == (textured ? 0 : nil))
+    #expect(result.textureCount == (textured ? 1 : 0))
+    let restored = try await EarthUSDZExportReader().read(fileURL: result.fileURL)
+    let mesh = try #require(restored.meshes.first)
+    #expect(restored.triangleCount == 12 && mesh.vertices.count == 24)
+    let uvs = mesh.vertices.map(\.textureCoordinate)
+    #expect(Set(uvs).count == 24)
+    #expect(uvs.allSatisfy { $0.x > 0 && $0.x < 1 && $0.y > 0 && $0.y < 1 })
+    let image = restored.materials[mesh.materialIndex].baseColorTexture
+    if !textured { #expect(image == nil); return }
+    let texture = try #require(image)
+    let pixels = try texture.decodedRGBA8()
+    let front = mesh.vertices.filter { $0.normal.z > 0.99 }
+    try #require(front.count == 4)
+    let middle = front.map(\.textureCoordinate).reduce(.zero, +) / 4
+    for vertex in front
+    {
+        let uv = (middle + vertex.textureCoordinate) / 2
+        let index = 4 * (Int(uv.y * Float(texture.height)) * texture.width + Int(uv.x * Float(texture.width)))
+        let top = vertex.position.y > 10, left = vertex.position.x < 0
+        let expected: [UInt8] = top ? (left ? [255, 0, 0] : [0, 255, 0]) : (left ? [0, 0, 255] : [255, 255, 0])
+        #expect(Array(pixels[index ..< index + 3]) == expected)
+    }
+}
+
+@Test func buildingBoxesRecoverRoofColorsAfterEviction() throws
+{
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let boxes = [Float(0), 30].map
+    { EarthBuildingBoxes.Box(center: SIMD3($0, 10, 0), axis: SIMD3(1, 0, 0), halfSize: SIMD3(6, 10, 6)) }
+    let bake = EarthBuildingBake(boxes: boxes, staging: root, capacity: 1)
+    let red = EarthMaterial(name: "Roof", baseColor: SIMD4(1, 0, 0, 1), baseColorTexture: nil, metallic: 0, roughness: 1, isUnlit: true, isDoubleSided: false, alphaMode: .opaque, alphaCutoff: 0.5)
+    try bake.consume(surface(-8 ... 38, -8 ... 8, height: 20), material: red)
+    // A farther surface arriving after eviction must lose the depth test.
+    try bake.consume(surface(-8 ... 38, -8 ... 8, height: 18), material: EarthBuildingBake.material)
+    for id in boxes.indices
+    {
+        let atlas = EarthBuildingAtlas(boxes[id])
+        let roof = atlas.faces[3]
+        let image = try bake.texture(id: id).decodedRGBA8()
+        let offset = ((roof.y + roof.height / 2) * atlas.width + roof.x + roof.width / 2) * 4
+        #expect(Array(image[offset ..< offset + 4]) == [255, 0, 0, 255])
+    }
+    #expect(bake.lowCoverageFaceCount == 8)
+}

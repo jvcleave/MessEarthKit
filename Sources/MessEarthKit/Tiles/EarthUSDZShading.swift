@@ -46,9 +46,11 @@ enum EarthUSDZShading
         optimization: EarthUSDZOptimizationProfile?,
         fileURL: URL,
         staging: URL,
-        textures: inout [String: URL]
+        textures: inout [String: URL],
+        buildingBake: EarthBuildingBake? = nil
     ) throws
     {
+        let shared = optimization?.usesBuildingBoxes == true && buildingBake == nil
         let text = try EarthUSDTextWriter(fileURL)
         try text.write("#usda 1.0\n(\n defaultPrim = \"Model\"\n)\ndef Xform \"Model\" (\n prepend references = @\(geometryName)@\n)\n{\n over \"Geom\"\n {\n")
         for (index, mesh) in meshes.enumerated()
@@ -59,7 +61,7 @@ enum EarthUSDZShading
             let factor = options.includeMaterials ? source.baseColor : SIMD4<Float>(0.5, 0.5, 0.5, 1)
             let alphaMode = options.includeMaterials ? source.alphaMode : .opaque
             let label = preserveGLBAttributes ? try " (\n   displayName = \(quoted(mesh.name))\n  )" : ""
-            let binding = optimization?.usesBuildingBoxes == true ? 0 : index
+            let binding = shared ? 0 : index
             try text.write("  over \"Mesh\(index)\"\(label)\n  {\n   rel material:binding = </Model/Looks/Material\(binding)>\n   uniform token subdivisionScheme = \"none\"\n   uniform bool doubleSided = \(source.isDoubleSided ? "true" : "false")\n")
             if options.includeVertexColors
             {
@@ -73,14 +75,15 @@ enum EarthUSDZShading
         for (index, mesh) in meshes.enumerated()
         {
             try Task.checkCancellation()
-            if optimization?.usesBuildingBoxes == true, index > 0 { break }
+            if shared, index > 0 { break }
             let source = materials[mesh.materialIndex]
             let factor = options.includeMaterials ? source.baseColor : SIMD4<Float>(0.5, 0.5, 0.5, 1)
             let unlit = options.includeMaterials && source.isUnlit
             let alpha = options.includeMaterials ? source.alphaMode : .opaque
             let path = "/Model/Looks/Material\(index)"
             var texture: String?
-            if options.includeTextures, let image = source.baseColorTexture
+            let image = try buildingBake?.texture(id: mesh.id) ?? source.baseColorTexture
+            if options.includeTextures, let image
             { texture = try writeTexture(image, optimization: optimization, staging: staging, textures: &textures) }
             let label = preserveGLBAttributes ? try " (\n   displayName = \(quoted(source.name))\n  )" : ""
             try text.write(
@@ -112,7 +115,7 @@ enum EarthUSDZShading
                 for (name, type, variable) in [("VertexColor", "float3", "earthDiffuseColor"), ("VertexOpacity", "float", "earthOpacity")]
                 { try text.write("   def Shader \"\(name)\"\n   {\n    uniform token info:id = \"UsdPrimvarReader_\(type)\"\n    token inputs:varname = \"\(variable)\"\n    \(type) outputs:result\n   }\n") }
             }
-            if let texture, let image = source.baseColorTexture
+            if let texture, let image
             {
                 try text.write(
                     "   def Shader \"UV\"\n   {\n    uniform token info:id = \"UsdPrimvarReader_float2\"\n    token inputs:varname = \"st\"\n    float2 outputs:result\n   }\n   def Shader \"Texture\"\n   {\n    uniform token info:id = \"UsdUVTexture\"\n    asset inputs:file = @\(texture)@\n    float2 inputs:st.connect = <\(path)/UV.outputs:result>\n    token inputs:sourceColorSpace = \"sRGB\"\n    token inputs:wrapS = \"\(wrap(image.wrapS))\"\n    token inputs:wrapT = \"\(wrap(image.wrapT))\"\n    custom token messEarthKit:mipmap = \"\(image.mipmapFilter == .none ? "none" : "linear")\"\n"

@@ -338,7 +338,7 @@ final class EarthBuildingBoxes
         let axis: SIMD3<Float>
         let halfSize: SIMD3<Float>
 
-        func mesh(id: Int) -> EarthMesh
+        func mesh(id: Int, atlas: EarthBuildingAtlas? = nil) -> EarthMesh
         {
             let up = SIMD3<Float>(0, 1, 0)
             let axes = [axis, up, simd_cross(axis, up)]
@@ -354,7 +354,10 @@ final class EarthBuildingBoxes
                     let along = axes[u] * halfSize[u], across = axes[v] * (halfSize[v] * sign)
                     let start = UInt32(vertices.count)
                     for p in [face - along - across, face + along - across, face + along + across, face - along + across]
-                    { vertices.append(EarthVertex(position: p, normal: normal, textureCoordinate: .zero, color: SIMD4(repeating: 1))) }
+                    {
+                        let uv = atlas?.uv(face: Int(start) / 4, position: p) ?? .zero
+                        vertices.append(EarthVertex(position: p, normal: normal, textureCoordinate: uv, color: SIMD4(repeating: 1)))
+                    }
                     indices += [start, start + 1, start + 2, start, start + 2, start + 3]
                 }
             }

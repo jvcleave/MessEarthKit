@@ -62,6 +62,8 @@ public actor EarthUSDZExportReader
                 {
                     guard let ordinal = Int(path.dropFirst("/Model/Geom/Mesh".count)) else { throw EarthUSDZArchiveReader.invalid() }
                     let surface = try parsed.surface(mesh: ordinal, options: metadata.options)
+                    if metadata.optimization == .texturedBuildingBoxes, surface.texturePath == nil
+                    { throw EarthUSDZArchiveReader.invalid() }
                     if let texture = surface.texturePath
                     {
                         let suffix = texture.hasSuffix(".png") ? ".png" : texture.hasSuffix(".jpg") ? ".jpg" : ""

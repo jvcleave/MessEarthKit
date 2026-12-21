@@ -180,7 +180,8 @@ public enum EarthStaticGLBUSDZConverter
                     triangleCount: triangles,
                     maximumErrorMeters: 0,
                     buildingGroundMeters: nil,
-                    incompleteBoxCount: nil
+                    incompleteBoxCount: nil,
+                    lowCoverageFaceCount: nil
                 )
                 try info.validate()
                 try writer.write("  string messEarthKitExport = \"\(try JSONEncoder().encode(info).base64EncodedString())\"\n")

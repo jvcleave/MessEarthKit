@@ -186,6 +186,24 @@ struct EarthTextureRaster
                 }
             }
         }
+        let data = try Self.png(pixels: pixels, outputWidth: outputWidth, outputHeight: outputHeight)
+        // Exact callers admit non-mipmapped input only. Optimized copies retain
+        // the requested filter and let the renderer regenerate each crop's mips.
+        return EarthTexture(
+            encodedImage: data,
+            mimeType: "image/png",
+            width: outputWidth,
+            height: outputHeight,
+            wrapS: .clampToEdge,
+            wrapT: .clampToEdge,
+            usesNearestMagnification: source.usesNearestMagnification,
+            usesNearestMinification: source.usesNearestMinification,
+            mipmapFilter: source.mipmapFilter
+        )
+    }
+
+    static func png(pixels: Data, outputWidth: Int, outputHeight: Int) throws -> Data
+    {
         guard let provider = CGDataProvider(data: pixels as CFData),
               let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
               let image = CGImage(
@@ -206,18 +224,6 @@ struct EarthTextureRaster
         guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { throw EarthPreparationError.storage }
         CGImageDestinationAddImage(destination, image, nil)
         guard CGImageDestinationFinalize(destination) else { throw EarthPreparationError.storage }
-        // Exact callers admit non-mipmapped input only. Optimized copies retain
-        // the requested filter and let the renderer regenerate each crop's mips.
-        return EarthTexture(
-            encodedImage: data as Data,
-            mimeType: "image/png",
-            width: outputWidth,
-            height: outputHeight,
-            wrapS: .clampToEdge,
-            wrapT: .clampToEdge,
-            usesNearestMagnification: source.usesNearestMagnification,
-            usesNearestMinification: source.usesNearestMinification,
-            mipmapFilter: source.mipmapFilter
-        )
+        return data as Data
     }
 }

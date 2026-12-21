@@ -588,7 +588,7 @@ omit the vertex color attribute on readback even when the USD layer contains
 validation with a storage error. Use GLB when those colors are needed and
 USDZ validation fails. The SDK validates the channels requested by its caller.
 
-### Export untextured Building Boxes
+### Export Building Boxes
 
 For a ready preparation covering the entire source, supply the original
 capture identity, select all models and request the fixed channels below.
@@ -628,11 +628,35 @@ each mass. Adjoining roofs can merge, and trees or sloping ground can affect
 the estimate. The fitted rectangle can extend beyond the sampled footprint.
 An empty result fails explicitly.
 
-The `buildingBoxesV1` profile writes version 2 metadata. Source selections,
+Choose one of these profiles and pass its `buildingOptions` as the channels.
+
+| Profile | Appearance |
+| --- | --- |
+| `.buildingBoxes` | Neutral material without UVs or images, as above |
+| `.uvMappedBuildingBoxes` | Neutral material with six separate UV islands per box |
+| `.texturedBuildingBoxes` | Same UVs with an embedded unlit PNG atlas per box |
+
+The four walls run upright across the first row. The roof and underside
+occupy the second. Each box uses its own UV space. Padding extends each
+edge by two pixels. The target is two pixels per meter, scaled down to fit
+within 512 pixels per dimension. Identical PNGs can share an archive entry.
+The bake projects nearby surfaces onto the walls and roof, keeping the
+closest accepted sample to each face. It combines prepared base colors,
+vertex colors and image samples. Nearest or linear magnification and wrap
+modes apply at the source level without mipmaps. Blended source materials
+in the projection area are unsupported. Masked samples below cutoff drop out.
+Undersides and missing samples stay light gray. A completely empty bake
+fails. Only textured exports report `lowCoverageFaceCount`, the number
+of walls and roofs with samples for less than half their pixels.
+Baking holds up to 32 depth and color buffers in memory, paging others
+to the temporary export directory. Allow up to 2 MiB per spilled box
+in addition to the staged output.
+
+All three profiles write version 2 metadata. Source selections,
 origin and attribution describe the entire input. The plan stores fitted
 dimensions, orientation and placement. During writing, the worker expands up
 to 4,096 boxes per output layer, numbered consecutively from model 1 in a
-single USDZ. Each layer has flat normals and one neutral material. Mesh
+single USDZ. Each box has flat face normals. Mesh
 display names are unique across the file. Original single-layer deliveries
 remain readable. Earlier readers may reject files spanning multiple layers.
 The destination profile, ZIP32 package and viewer resource checks still
@@ -1100,7 +1124,7 @@ USD viewers choose their own mip generation/filtering. Validate the intended
 viewer when exact sampling is required.
 
 Optimization requires an explicit `EarthUSDZOptimizationProfile`, independently
-of the preparation profile. For [Building Boxes](#export-untextured-building-boxes)
+of the preparation profile. For [Building Boxes](#export-building-boxes)
 the worker fits new geometry. For ordinary reduction, meshoptimizer 1.3
 performs exact vertex remapping
 over positions and selected output attributes, cache and fetch ordering, and
