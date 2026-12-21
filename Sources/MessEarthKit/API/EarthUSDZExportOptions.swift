@@ -3,9 +3,22 @@ import Foundation
 /// An explicit permission for a new optimized delivery; sources are immutable.
 public struct EarthUSDZOptimizationProfile: Codable, Equatable, Sendable
 {
+    /// Fixed untextured profile. Ordinary mesh reduction settings do not apply.
+    public static let buildingBoxes = Self(geometry: .buildingBoxesV1)
+    public var usesBuildingBoxes: Bool { geometry == .buildingBoxesV1 }
+    private enum Geometry: String, Codable { case buildingBoxesV1 }
+    private let geometry: Geometry?
     public let triangleFraction: Float
     public let maximumErrorMeters: Float
     public let maximumTextureDimension: Int?
+
+    private init(geometry: Geometry)
+    {
+        self.geometry = geometry
+        triangleFraction = 1
+        maximumErrorMeters = 0
+        maximumTextureDimension = nil
+    }
 
     public init(triangleFraction: Float = 0.5, maximumErrorMeters: Float = 0.1, maximumTextureDimension: Int? = nil) throws
     {
@@ -13,16 +26,36 @@ public struct EarthUSDZOptimizationProfile: Codable, Equatable, Sendable
               maximumErrorMeters.isFinite, maximumErrorMeters >= 0,
               maximumTextureDimension == nil || (1 ... 16384).contains(maximumTextureDimension!)
         else { throw EarthUSDZExportError.invalidOptions }
+        geometry = nil
         self.triangleFraction = triangleFraction
         self.maximumErrorMeters = maximumErrorMeters
         self.maximumTextureDimension = maximumTextureDimension
     }
 
-    private enum CodingKeys: String, CodingKey { case triangleFraction, maximumErrorMeters, maximumTextureDimension }
+    private enum CodingKeys: String, CodingKey { case triangleFraction, maximumErrorMeters, maximumTextureDimension, geometry }
+
+    public func encode(to encoder: any Encoder) throws
+    {
+        var value = encoder.container(keyedBy: CodingKeys.self)
+        if let geometry
+        {
+            try value.encode(geometry, forKey: .geometry)
+            return
+        }
+        try value.encode(triangleFraction, forKey: .triangleFraction)
+        try value.encode(maximumErrorMeters, forKey: .maximumErrorMeters)
+        try value.encodeIfPresent(maximumTextureDimension, forKey: .maximumTextureDimension)
+    }
 
     public init(from decoder: any Decoder) throws
     {
         let value = try decoder.container(keyedBy: CodingKeys.self)
+        if value.contains(.geometry)
+        {
+            guard value.allKeys.count == 1 else { throw EarthUSDZExportError.invalidOptions }
+            self.init(geometry: try value.decode(Geometry.self, forKey: .geometry))
+            return
+        }
         try self.init(triangleFraction: value.decode(Float.self, forKey: .triangleFraction), maximumErrorMeters: value.decode(Float.self, forKey: .maximumErrorMeters), maximumTextureDimension: value.decodeIfPresent(Int.self, forKey: .maximumTextureDimension))
     }
 }

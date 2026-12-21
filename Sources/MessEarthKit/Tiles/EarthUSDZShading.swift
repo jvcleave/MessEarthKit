@@ -59,7 +59,8 @@ enum EarthUSDZShading
             let factor = options.includeMaterials ? source.baseColor : SIMD4<Float>(0.5, 0.5, 0.5, 1)
             let alphaMode = options.includeMaterials ? source.alphaMode : .opaque
             let label = preserveGLBAttributes ? try " (\n   displayName = \(quoted(mesh.name))\n  )" : ""
-            try text.write("  over \"Mesh\(index)\"\(label)\n  {\n   rel material:binding = </Model/Looks/Material\(index)>\n   uniform token subdivisionScheme = \"none\"\n   uniform bool doubleSided = \(source.isDoubleSided ? "true" : "false")\n")
+            let binding = optimization?.usesBuildingBoxes == true ? 0 : index
+            try text.write("  over \"Mesh\(index)\"\(label)\n  {\n   rel material:binding = </Model/Looks/Material\(binding)>\n   uniform token subdivisionScheme = \"none\"\n   uniform bool doubleSided = \(source.isDoubleSided ? "true" : "false")\n")
             if options.includeVertexColors
             {
                 try primvar(mesh: mesh, name: "displayOpacity", dimensions: 1, text: text) { SIMD4(repeating: $0.color.w) }
@@ -72,6 +73,7 @@ enum EarthUSDZShading
         for (index, mesh) in meshes.enumerated()
         {
             try Task.checkCancellation()
+            if optimization?.usesBuildingBoxes == true, index > 0 { break }
             let source = materials[mesh.materialIndex]
             let factor = options.includeMaterials ? source.baseColor : SIMD4<Float>(0.5, 0.5, 0.5, 1)
             let unlit = options.includeMaterials && source.isUnlit

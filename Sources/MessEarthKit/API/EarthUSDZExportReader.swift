@@ -35,13 +35,13 @@ public actor EarthUSDZExportReader
             // accidentally admitting a different composed USD scene.
             let title = metadata.captureIdentity.map { $0.locationName + " - " + $0.detailName } ?? "Earth Models"
             var expectedRoot = "#usda 1.0\n(\n defaultPrim = \"World\"\n metersPerUnit = 1\n upAxis = \"Y\"\n customLayerData = {\n  string title = \(try EarthUSDZShading.quoted(title))\n  string author = \(try EarthUSDZShading.quoted(metadata.attributions.sorted().joined(separator: " | ")))\n  string messEarthKitExport = \"\(data.base64EncodedString())\"\n }\n)\ndef Xform \"World\"\n{\n"
-            for model in metadata.selectedModels { expectedRoot += " def Xform \"Model\(model)\" (\n  prepend references = @model\(model).usda@\n )\n {\n }\n" }
+            for model in metadata.layerIDs { expectedRoot += " def Xform \"Model\(model)\" (\n  prepend references = @model\(model).usda@\n )\n {\n }\n" }
             expectedRoot += "}\n"
             guard root == expectedRoot else { throw EarthUSDZArchiveReader.invalid() }
             var appearances: [Int: EarthUSDZAppearanceReader] = [:]
             var admittedNames: Set<String> = ["scene.usda"]
             var texturePaths = Set<String>()
-            for model in metadata.selectedModels
+            for model in metadata.layerIDs
             {
                 try Task.checkCancellation()
                 let geometry = "model\(model).usdc", appearance = "model\(model).usda"
@@ -174,6 +174,10 @@ public actor EarthUSDZExportReader
                 }
                 for index in 0 ..< asset.count { try visit(asset.object(at: index)) }
                 let expectedMeshes = appearances.values.reduce(0) { count, appearance in count + appearance.nodes.keys.filter { $0.hasPrefix("/Model/Geom/Mesh") }.count }
+                if metadata.optimization?.usesBuildingBoxes == true
+                {
+                    guard meshes.count == metadata.triangleCount / 12, meshes.allSatisfy({ $0.triangleIndices.count == 36 }) else { throw EarthUSDZArchiveReader.invalid() }
+                }
                 guard meshes.count == expectedMeshes, indexCount / 3 == metadata.triangleCount, !meshes.isEmpty else { throw EarthUSDZArchiveReader.invalid() }
                 return EarthCapture(
                     name: title,

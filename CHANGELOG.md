@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Added opt-in [Building Boxes USDZ](docs/TECHNICAL_REFERENCE.md#export-untextured-building-boxes)
+  for complete captures, with named untextured boxes, version 2 metadata
+  and reader support. Ordinary and reduced USDZ keep version 1.
+
 ## 1.7.0
 
 - Added [experimental single-package Compact v1 export](docs/TECHNICAL_REFERENCE.md#experimental-compact-v1-export)

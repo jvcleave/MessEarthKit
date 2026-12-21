@@ -588,6 +588,48 @@ omit the vertex color attribute on readback even when the USD layer contains
 validation with a storage error. Use GLB when those colors are needed and
 USDZ validation fails. The SDK validates the channels requested by its caller.
 
+### Export untextured Building Boxes
+
+For a ready preparation covering the entire source, supply the original
+capture identity, select all models and request the fixed channels below.
+The worker checks the original selection against the destination profile,
+then fits the boxes during preflight.
+
+```swift
+let exporter = EarthUSDZExporter()
+let channels = EarthExportOptions(
+    includeVertexColors: false, includeTextureCoordinates: false,
+    includeTextures: false
+)
+let plan = try await exporter.preflight(
+    collection: prepared, destination: profile, options: channels,
+    optimization: .buildingBoxes, identity: identity
+)
+if plan.canExport, let count = plan.buildingBoxCount {
+    // Each box has 12 triangles and a separate mesh.
+    let result = try await exporter.export(plan: plan, fileURL: newUSDZFileURL)
+}
+```
+
+A half-meter grid follows the requested footprint across part boundaries.
+The worker estimates a single street level from the lower fifth of observed
+heights, ignores gaps and looks for connected surfaces at least 13 m above
+that level. It filters out regions below 95 m² and boxes narrower than 4 m.
+For tall connected regions it looks for distinct upper roofs. A rectangle
+fitted at one-degree intervals and a 96th-percentile roof height approximate
+each mass. Adjoining roofs can merge, and trees or sloping ground can affect
+the estimate. The fitted rectangle can extend beyond the sampled footprint.
+No qualifying masses produces an error. Limits are 12 million grid cells,
+16,384 cells per side and 4,096 boxes.
+
+The `buildingBoxesV1` profile writes version 2 metadata. Source selections,
+origin and attribution describe the entire input. The output uses one
+combined model layer with named meshes, flat normals and a shared neutral
+material. `buildingGroundMeters` is the estimated local Y of the base.
+`incompleteBoxCount` counts regions touching the grid boundary or missing
+samples. For profiles with `usesBuildingBoxes`, ignore the reduction fields
+and the zero error placeholder. Building fitting has no measured error bound.
+
 ### Convert a delivered static GLB
 
 Call `EarthStaticGLBUSDZConverter.write(_:name:destination:)` on an import
@@ -1047,7 +1089,9 @@ USD viewers choose their own mip generation/filtering. Validate the intended
 viewer when exact sampling is required.
 
 Optimization requires an explicit `EarthUSDZOptimizationProfile`, independently
-of the preparation profile. meshoptimizer 1.3 performs exact vertex remapping
+of the preparation profile. For [Building Boxes](#export-untextured-building-boxes)
+the worker fits new geometry. For ordinary reduction, meshoptimizer 1.3
+performs exact vertex remapping
 over positions and selected output attributes, cache and fetch ordering, and
 attribute-aware edge collapse. Omitted normals, UVs and vertex colors do not
 create seams or contribute to the simplification error metric; in particular,
