@@ -113,12 +113,12 @@ enum EarthUSDZShading
             if options.includeVertexColors
             {
                 for (name, type, variable) in [("VertexColor", "float3", "earthDiffuseColor"), ("VertexOpacity", "float", "earthOpacity")]
-                { try text.write("   def Shader \"\(name)\"\n   {\n    uniform token info:id = \"UsdPrimvarReader_\(type)\"\n    token inputs:varname = \"\(variable)\"\n    \(type) outputs:result\n   }\n") }
+                { try text.write("   def Shader \"\(name)\"\n   {\n    uniform token info:id = \"UsdPrimvarReader_\(type)\"\n    string inputs:varname = \"\(variable)\"\n    \(type) outputs:result\n   }\n") }
             }
             if let texture, let image
             {
                 try text.write(
-                    "   def Shader \"UV\"\n   {\n    uniform token info:id = \"UsdPrimvarReader_float2\"\n    token inputs:varname = \"st\"\n    float2 outputs:result\n   }\n   def Shader \"Texture\"\n   {\n    uniform token info:id = \"UsdUVTexture\"\n    asset inputs:file = @\(texture)@\n    float2 inputs:st.connect = <\(path)/UV.outputs:result>\n    token inputs:sourceColorSpace = \"sRGB\"\n    token inputs:wrapS = \"\(wrap(image.wrapS))\"\n    token inputs:wrapT = \"\(wrap(image.wrapT))\"\n    custom token messEarthKit:mipmap = \"\(image.mipmapFilter == .none ? "none" : "linear")\"\n"
+                    "   def Shader \"UV\"\n   {\n    uniform token info:id = \"UsdPrimvarReader_float2\"\n    string inputs:varname = \"st\"\n    float2 outputs:result\n   }\n   def Shader \"Texture\"\n   {\n    uniform token info:id = \"UsdUVTexture\"\n    asset inputs:file = @\(texture)@\n    float2 inputs:st.connect = <\(path)/UV.outputs:result>\n    token inputs:sourceColorSpace = \"sRGB\"\n    token inputs:wrapS = \"\(wrap(image.wrapS))\"\n    token inputs:wrapT = \"\(wrap(image.wrapT))\"\n    custom token messEarthKit:mipmap = \"\(image.mipmapFilter == .none ? "none" : "linear")\"\n"
                 )
                 let tint = options.includeVertexColors ? try uniformTextureTint(mesh, material: source) : SIMD4<Float>(repeating: 1)
                 try text.write("    float4 inputs:scale = \(tuple(factor * tint, count: 4))\n")
