@@ -611,10 +611,16 @@ if plan.canExport, let count = plan.buildingBoxCount {
 }
 ```
 
-A half-meter grid follows the requested footprint across part boundaries.
+The sampling grid follows the requested footprint across part boundaries.
+Spacing starts at 0.5 m. For larger areas or long strips the worker
+increases spacing equally on both axes, rounding up to the next centimeter
+to stay within the grid budget. A 4 km by 3 km request uses 1 m samples.
+The footprint and output coordinates stay in meters. Small or nearby roofs
+may be missed or merged when sampling is coarse.
 The worker estimates a single street level from the lower fifth of observed
 heights, ignores gaps and looks for connected surfaces at least 13 m above
 that level. It filters out regions below 95 m² and boxes narrower than 4 m.
+Each mass needs at least four samples spanning multiple rows and columns.
 For tall connected regions it looks for distinct upper roofs. A rectangle
 fitted at one-degree intervals and a 96th-percentile roof height approximate
 each mass. Adjoining roofs can merge, and trees or sloping ground can affect

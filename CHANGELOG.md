@@ -5,6 +5,8 @@
 - Added opt-in [Building Boxes USDZ](docs/TECHNICAL_REFERENCE.md#export-untextured-building-boxes)
   for complete captures, with named untextured boxes, version 2 metadata
   and reader support. Ordinary and reduced USDZ keep version 1.
+- Building Boxes now increases sampling distance for large or long captures
+  while retaining the same grid memory budget and metric thresholds.
 
 ## 1.7.0
 

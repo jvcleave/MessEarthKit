@@ -54,6 +54,31 @@ private func surface(_ x: ClosedRange<Float>, _ z: ClosedRange<Float>, height: F
     #expect(fit.meshes.allSatisfy { $0.vertices.map(\.position.y).min() == 0 })
 }
 
+@Test func buildingBoxesFitLargeAndLongSelectionsInMeters() throws
+{
+    // Both requests need 1 m spacing, one for total area and one for length.
+    for (width, depth) in [(4000.0, 3000.0), (16384.0, 80.0)]
+    {
+        let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: width, depthMeters: depth, rotationDegrees: 30)
+        var field = try EarthBuildingBoxes(request: request)
+        let angle = Float.pi / 6
+        try field.consume(surface(870 ... 950, -35 ... 35, height: 120, angle: angle))
+        try field.consume(surface(890 ... 910, -5 ... 5, height: 155, angle: angle))
+        try field.consume(surface(920 ... 930, -4 ... 4, height: 155, angle: angle))
+        let fit = try field.fit()
+        #expect(fit.meshes.count == 1 && fit.incomplete == 0)
+        let mesh = try #require(fit.meshes.first)
+        let long = SIMD3(cos(angle), Float(0), sin(angle))
+        let short = SIMD3(-sin(angle), Float(0), cos(angle))
+        for vertex in mesh.vertices
+        {
+            #expect(abs(abs(simd_dot(vertex.position, long) - 900) - 10) < 0.01)
+            #expect(abs(abs(simd_dot(vertex.position, short)) - 5) < 0.01)
+            #expect(vertex.position.y == 120 || vertex.position.y == 155)
+        }
+    }
+}
+
 @Test func buildingBoxesUSDZReadsMergedLayers() async throws
 {
     let parent = try preparationParent()

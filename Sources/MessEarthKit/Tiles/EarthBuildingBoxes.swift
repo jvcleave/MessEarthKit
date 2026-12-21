@@ -7,8 +7,10 @@ struct EarthBuildingBoxes
 {
     static let options = EarthExportOptions(includeVertexColors: false, includeTextureCoordinates: false, includeTextures: false)
     static let material = EarthMaterial(name: "Buildings", baseColor: SIMD4(0.68, 0.71, 0.74, 1), baseColorTexture: nil, metallic: 0, roughness: 0.9, isUnlit: false, isDoubleSided: false, alphaMode: .opaque, alphaCutoff: 0.5)
-    private static let step = 0.5
-    private static let minimumCells = 380 // 95 square meters
+    private static let maximumSide = 16384
+    private static let maximumCells = 12000000
+    private let step: Double
+    private let minimumCells: Int
     private let width: Int
     private let depth: Int
     private let east: SIMD2<Double>
@@ -17,11 +19,27 @@ struct EarthBuildingBoxes
 
     init(request: EarthDownloadRequest) throws
     {
-        width = Int(request.widthMeters / Self.step)
-        depth = Int(request.depthMeters / Self.step)
-        guard width > 0, depth > 0, width <= 16384, depth <= 16384, width * depth <= 12000000
+        let w = request.widthMeters, d = request.depthMeters
+        guard min(w, d) >= 0.5
         else
-        { throw EarthUSDZExportError.requirements(["Choose an area up to 3 km², with each side between 0.5 m and 8192 m, for Building Boxes."]) }
+        { throw EarthUSDZExportError.requirements(["Building Boxes requires at least 0.5 m on both sides."]) }
+
+        // Preserve the original sampling lattice wherever it fits. Otherwise
+        // increase both axes together, rounding the spacing up to a centimeter.
+        let columns = Int(w / 0.5), rows = Int(d / 0.5)
+        if max(columns, rows) <= Self.maximumSide, columns * rows <= Self.maximumCells
+        { step = 0.5 }
+        else
+        {
+            let sideStep = max(w, d) / Double(Self.maximumSide)
+            let areaStep = sqrt(w * d / Double(Self.maximumCells))
+            step = ceil(max(sideStep, areaStep) * 100) / 100
+        }
+        width = max(1, Int(w / step))
+        depth = max(1, Int(d / step))
+        // Keep the roof area threshold in square meters. At coarse resolutions
+        // a single sample cannot establish a building footprint.
+        minimumCells = max(4, Int(ceil(95 / (step * step))))
         let angle = request.rotationDegrees * .pi / 180
         east = SIMD2(cos(angle), sin(angle))
         south = SIMD2(-east.y, east.x)
@@ -33,8 +51,8 @@ struct EarthBuildingBoxes
         let p = SIMD2(Double(position.x), Double(position.z))
         guard position.x.isFinite, position.y.isFinite, position.z.isFinite else { throw EarthUSDZExportError.sourceChanged }
         return SIMD3(
-            simd_dot(p, east) / Self.step + Double(width - 1) / 2,
-            simd_dot(p, south) / Self.step + Double(depth - 1) / 2,
+            simd_dot(p, east) / step + Double(width - 1) / 2,
+            simd_dot(p, south) / step + Double(depth - 1) / 2,
             Double(position.y)
         )
     }
@@ -96,7 +114,7 @@ struct EarthBuildingBoxes
             if seed.isMultiple(of: 16384) { try Task.checkCancellation() }
             guard state[seed] == 0, heights[seed] >= ground + 13 else { continue }
             let mass = try region(seed, threshold: ground + 13, mark: 1, state: &state)
-            guard mass.count >= Self.minimumCells else { continue }
+            guard mass.count >= minimumCells else { continue }
             let high = try roofHeight(mass)
             let start = meshes.count
             // Only split a tall mass where distinct upper roofs rise above a shared base.
@@ -109,7 +127,7 @@ struct EarthBuildingBoxes
                     let id = Int(cell)
                     guard state[id] == 1, heights[id] >= cut else { continue }
                     let tower = try region(id, threshold: cut, mark: 2, state: &state)
-                    guard tower.count >= Self.minimumCells else { continue }
+                    guard tower.count >= minimumCells else { continue }
                     try append(tower, ground: ground, roof: roofHeight(tower), meshes: &meshes, incomplete: &incomplete)
                 }
             }
@@ -212,11 +230,13 @@ struct EarthBuildingBoxes
                 !heights[i - 1].isFinite || !heights[i + 1].isFinite ||
                 !heights[i - width].isFinite || !heights[i + width].isFinite { clipped = true }
         }
+        // A single row or column can look wide enough when samples are far apart.
+        guard rows.count > 1, rows.values.contains(where: { $0.lowerBound < $0.upperBound }) else { return }
         var points: [SIMD2<Double>] = []
         for (row, line) in rows
         {
             for column in [line.lowerBound, line.upperBound]
-            { points.append(SIMD2(Double(column) - Double(width - 1) / 2, Double(row) - Double(depth - 1) / 2) * Self.step) }
+            { points.append(SIMD2(Double(column) - Double(width - 1) / 2, Double(row) - Double(depth - 1) / 2) * step) }
         }
         var bestArea = Double.infinity
         var axis = SIMD2<Double>(1, 0), center = SIMD2<Double>.zero, size = SIMD2<Double>.zero
@@ -232,7 +252,7 @@ struct EarthBuildingBoxes
                 low = simd_min(low, local)
                 high = simd_max(high, local)
             }
-            let extent = high - low + SIMD2(repeating: Self.step)
+            let extent = high - low + SIMD2(repeating: step)
             let area = extent.x * extent.y
             if area < bestArea
             {
@@ -242,7 +262,7 @@ struct EarthBuildingBoxes
                 axis = a
             }
         }
-        guard min(size.x, size.y) >= 4, Double(cells.count) * Self.step * Self.step >= bestArea * 0.22 else { return }
+        guard min(size.x, size.y) >= 4, Double(cells.count) * step * step >= bestArea * 0.22 else { return }
         guard meshes.count < 4096 else { throw EarthUSDZExportError.requirements(["More than 4096 boxes detected. Choose a smaller area."]) }
         if clipped { incomplete += 1 }
         let origin = east * center.x + south * center.y
