@@ -3,47 +3,35 @@ import simd
 
 /// One worker-local height field across every prepared part. Grid axes follow
 /// the requested footprint. Positions in the delivered model remain east/up/south.
-struct EarthBuildingBoxes
+final class EarthBuildingBoxes
 {
     static let options = EarthExportOptions(includeVertexColors: false, includeTextureCoordinates: false, includeTextures: false)
     static let material = EarthMaterial(name: "Buildings", baseColor: SIMD4(0.68, 0.71, 0.74, 1), baseColorTexture: nil, metallic: 0, roughness: 0.9, isUnlit: false, isDoubleSided: false, alphaMode: .opaque, alphaCutoff: 0.5)
-    private static let maximumSide = 16384
-    private static let maximumCells = 12000000
-    private let step: Double
-    private let minimumCells: Int
+    // Version 2 files originally held at most one layer of 4096 boxes.
+    static let boxesPerLayer = 4096
+    // The ZIP32 writer reserves UInt16.max. Allow for the scene root
+    // and a pair of geometry and appearance members for each layer.
+    static let archiveCapacity = (Int(UInt16.max) - 2) / 2 * boxesPerLayer
+    private static let side = EarthBuildingGrid.side
+    private static let step = 0.5
+    private static let minimumCells = 380 // 95 square meters
     private let width: Int
     private let depth: Int
     private let east: SIMD2<Double>
     private let south: SIMD2<Double>
-    private var heights: [Float]
+    private let grid: EarthBuildingGrid
 
-    init(request: EarthDownloadRequest) throws
+    init(request: EarthDownloadRequest, residentTiles: Int = 128) throws
     {
-        let w = request.widthMeters, d = request.depthMeters
-        guard min(w, d) >= 0.5
+        width = Int(request.widthMeters / Self.step)
+        depth = Int(request.depthMeters / Self.step)
+        guard width > 0, depth > 0
         else
         { throw EarthUSDZExportError.requirements(["Building Boxes requires at least 0.5 m on both sides."]) }
-
-        // Preserve the original sampling lattice wherever it fits. Otherwise
-        // increase both axes together, rounding the spacing up to a centimeter.
-        let columns = Int(w / 0.5), rows = Int(d / 0.5)
-        if max(columns, rows) <= Self.maximumSide, columns * rows <= Self.maximumCells
-        { step = 0.5 }
-        else
-        {
-            let sideStep = max(w, d) / Double(Self.maximumSide)
-            let areaStep = sqrt(w * d / Double(Self.maximumCells))
-            step = ceil(max(sideStep, areaStep) * 100) / 100
-        }
-        width = max(1, Int(w / step))
-        depth = max(1, Int(d / step))
-        // Keep the roof area threshold in square meters. At coarse resolutions
-        // a single sample cannot establish a building footprint.
-        minimumCells = max(4, Int(ceil(95 / (step * step))))
+        grid = EarthBuildingGrid(width: width, capacity: residentTiles)
         let angle = request.rotationDegrees * .pi / 180
         east = SIMD2(cos(angle), sin(angle))
         south = SIMD2(-east.y, east.x)
-        heights = Array(repeating: -.infinity, count: width * depth)
     }
 
     private func sample(_ position: SIMD3<Float>) throws -> SIMD3<Double>
@@ -51,14 +39,16 @@ struct EarthBuildingBoxes
         let p = SIMD2(Double(position.x), Double(position.z))
         guard position.x.isFinite, position.y.isFinite, position.z.isFinite else { throw EarthUSDZExportError.sourceChanged }
         return SIMD3(
-            simd_dot(p, east) / step + Double(width - 1) / 2,
-            simd_dot(p, south) / step + Double(depth - 1) / 2,
+            simd_dot(p, east) / Self.step + Double(width - 1) / 2,
+            simd_dot(p, south) / Self.step + Double(depth - 1) / 2,
             Double(position.y)
         )
     }
 
-    mutating func consume(_ mesh: EarthMesh) throws
+    func consume(_ mesh: EarthMesh) throws
     {
+        var current: EarthBuildingGrid.Tile?
+        var currentKey = -1
         let indices = mesh.triangleIndices
         guard indices.count.isMultiple(of: 3) else { throw EarthUSDZExportError.sourceChanged }
         for i in stride(from: 0, to: indices.count, by: 3)
@@ -80,13 +70,26 @@ struct EarthBuildingBoxes
                 let y = Double(row) - a.y
                 for column in Int(left) ... Int(right)
                 {
+                    if column.isMultiple(of: 16384) { try Task.checkCancellation() }
                     let x = Double(column) - a.x
                     let s = (x * v.y - y * v.x) / determinant
                     let t = (y * u.x - x * u.y) / determinant
                     if s >= -1e-8, t >= -1e-8, s + t <= 1.00000001
                     {
-                        let index = row * width + column
-                        heights[index] = max(heights[index], Float(a.z + s * u.z + t * v.z))
+                        let key = grid.key(x: column, y: row)
+                        if currentKey != key
+                        {
+                            current = try grid.tile(key)
+                            currentKey = key
+                        }
+                        guard let current else { throw EarthUSDZExportError.storage }
+                        let index = EarthBuildingGrid.index(x: column, y: row)
+                        let height = Float(a.z + s * u.z + t * v.z)
+                        if height > current.heights[index]
+                        {
+                            current.heights[index] = height
+                            current.dirty = true
+                        }
                     }
                 }
             }
@@ -95,61 +98,113 @@ struct EarthBuildingBoxes
 
     struct Result: Sendable
     {
-        let meshes: [EarthMesh]
+        let boxes: [Box]
         let ground: Float
         let incomplete: Int
+    }
+
+    /// Each span is a horizontal run inside one tile. Global coordinates
+    /// preserve the fit across tile seams without retaining one ID per cell.
+    private struct Span
+    {
+        let left: Int
+        let right: Int
+        let row: Int
+    }
+
+    private struct Region
+    {
+        var spans: [Span] = []
+        var count = 0
+        var histogram: [Int: Int] = [:]
+
+        func roofHeight() throws -> Float
+        {
+            var rank = count * 96 / 100
+            for key in histogram.keys.sorted()
+            {
+                rank -= histogram[key, default: 0]
+                if rank < 0 { return Float(key) / 10 }
+            }
+            throw EarthUSDZExportError.sourceChanged
+        }
     }
 
     func fit() throws -> Result
     {
         try Task.checkCancellation()
-        // A low quantile of observed heights rejects isolated depressions.
-        // Missing samples never participate in the ground estimate or a roof.
-        let ground = try streetLevel()
-        var state = [UInt8](repeating: 0, count: heights.count)
-        var meshes: [EarthMesh] = []
+        let keys = grid.keys
+        let ground = try streetLevel(keys)
+        var boxes: [Box] = []
         var incomplete = 0
-        for seed in heights.indices
+        for key in keys
         {
-            if seed.isMultiple(of: 16384) { try Task.checkCancellation() }
-            guard state[seed] == 0, heights[seed] >= ground + 13 else { continue }
-            let mass = try region(seed, threshold: ground + 13, mark: 1, state: &state)
-            guard mass.count >= minimumCells else { continue }
-            let high = try roofHeight(mass)
-            let start = meshes.count
-            // Only split a tall mass where distinct upper roofs rise above a shared base.
-            if high - ground > 38
+            try Task.checkCancellation()
+            let origin = grid.origin(key)
+            var offset = 0
+            while offset < Self.side * Self.side
             {
-                let cut = ground + max(24, (high - ground) * 0.37)
-                for (offset, cell) in mass.enumerated()
+                let tile = try grid.tile(key)
+                while offset < tile.heights.count, tile.marks[offset] != 0 || tile.heights[offset] < ground + 13
+                { offset += 1 }
+                guard offset < tile.heights.count else { break }
+                let x = origin.x + offset % Self.side, y = origin.y + offset / Self.side
+                offset += 1
+                let mass = try region(x: x, y: y, threshold: ground + 13, mark: 1)
+                guard mass.count >= Self.minimumCells else { continue }
+                let high = try mass.roofHeight()
+                let start = boxes.count
+                if high - ground > 38
                 {
-                    if offset.isMultiple(of: 16384) { try Task.checkCancellation() }
-                    let id = Int(cell)
-                    guard state[id] == 1, heights[id] >= cut else { continue }
-                    let tower = try region(id, threshold: cut, mark: 2, state: &state)
-                    guard tower.count >= minimumCells else { continue }
-                    try append(tower, ground: ground, roof: roofHeight(tower), meshes: &meshes, incomplete: &incomplete)
+                    let cut = ground + max(24, (high - ground) * 0.37)
+                    for span in mass.spans
+                    {
+                        try Task.checkCancellation()
+                        var column = span.left
+                        while column <= span.right
+                        {
+                            let current = try grid.tile(grid.key(x: column, y: span.row))
+                            var i = EarthBuildingGrid.index(x: column, y: span.row)
+                            while column <= span.right, current.marks[i] != 1 || current.heights[i] < cut
+                            {
+                                column += 1
+                                i += 1
+                            }
+                            guard column <= span.right else { break }
+                            let tower = try region(x: column, y: span.row, threshold: cut, mark: 2)
+                            column += 1
+                            guard tower.count >= Self.minimumCells else { continue }
+                            try append(tower, ground: ground, roof: tower.roofHeight(), boxes: &boxes, incomplete: &incomplete)
+                        }
+                    }
                 }
+                if boxes.count == start
+                { try append(mass, ground: ground, roof: high, boxes: &boxes, incomplete: &incomplete) }
             }
-            if meshes.count == start
-            { try append(mass, ground: ground, roof: high, meshes: &meshes, incomplete: &incomplete) }
         }
-        guard !meshes.isEmpty else { throw EarthUSDZExportError.requirements(["No building masses found. Choose an area with taller buildings and visible ground."]) }
-        return Result(meshes: meshes, ground: ground, incomplete: incomplete)
+        guard !boxes.isEmpty else { throw EarthUSDZExportError.requirements(["No building masses found. Choose an area with taller buildings and visible ground."]) }
+        return Result(boxes: boxes, ground: ground, incomplete: incomplete)
     }
 
-    private func streetLevel() throws -> Float
+    private func streetLevel(_ keys: [Int]) throws -> Float
     {
         var levels: [Int: Int] = [:]
         var count = 0
-        for i in heights.indices
+        for key in keys
         {
-            if i.isMultiple(of: 16384) { try Task.checkCancellation() }
-            let y = heights[i]
-            guard y.isFinite else { continue }
-            guard abs(y) < 100000 else { throw EarthUSDZExportError.sourceChanged }
-            levels[Int(y.rounded()), default: 0] += 1
-            count += 1
+            try Task.checkCancellation()
+            let tile = try grid.tile(key)
+            if tile.marks.contains(where: { $0 != 0 })
+            {
+                tile.marks = Array(repeating: 0, count: tile.heights.count)
+                tile.dirty = true
+            }
+            for y in tile.heights where y.isFinite
+            {
+                guard abs(y) < 100000 else { throw EarthUSDZExportError.sourceChanged }
+                levels[Int(y.rounded()), default: 0] += 1
+                count += 1
+            }
         }
         var rank = count / 5
         for level in levels.keys.sorted()
@@ -160,83 +215,87 @@ struct EarthBuildingBoxes
         throw EarthUSDZExportError.requirements(["No surface samples inside the selected area."])
     }
 
-    private func region(_ seed: Int, threshold: Float, mark: UInt8, state: inout [UInt8]) throws -> [Int32]
+    private func region(x: Int, y: Int, threshold: Float, mark: UInt8) throws -> Region
     {
-        var cells = [Int32(seed)]
-        state[seed] = mark
-        var cursor = 0
-        while cursor < cells.count
+        var result = Region()
+        // Look for runs overlapping a previously visited span. Each probe
+        // stays in one tile. Immediately mark the entire run before enqueueing.
+        func scan(_ first: Int, _ last: Int, row: Int) throws
         {
-            if cursor.isMultiple(of: 16384) { try Task.checkCancellation() }
-            let i = Int(cells[cursor])
-            cursor += 1
-            for direction in 0 ..< 4
+            guard row >= 0, row < depth, first >= 0, last < width,
+                  let tile = try grid.existing(grid.key(x: first, y: row)) else { return }
+            let base = row % Self.side * Self.side
+            let origin = first - first % Self.side
+            func qualifies(_ i: Int) -> Bool
+            { tile.marks[base + i] == mark - 1 && tile.heights[base + i] >= threshold }
+            var i = first - origin
+            while i <= last - origin
             {
-                let next: Int
-                switch direction
+                guard qualifies(i)
+                else
                 {
-                    case 0:
-                        guard i % width > 0 else { continue }
-                        next = i - 1
-                    case 1:
-                        guard i % width < width - 1 else { continue }
-                        next = i + 1
-                    case 2:
-                        guard i >= width else { continue }
-                        next = i - width
-                    default:
-                        guard i + width < heights.count else { continue }
-                        next = i + width
+                    i += 1
+                    continue
                 }
-                if state[next] == mark - 1, heights[next] >= threshold
+                var left = i
+                while left > 0, qualifies(left - 1) { left -= 1 }
+                i = left
+                while i < Self.side, qualifies(i)
                 {
-                    state[next] = mark
-                    cells.append(Int32(next))
+                    tile.marks[base + i] = mark
+                    result.histogram[Int((tile.heights[base + i] * 10).rounded()), default: 0] += 1
+                    i += 1
                 }
+                tile.dirty = true
+                result.count += i - left
+                result.spans.append(Span(left: origin + left, right: origin + i - 1, row: row))
             }
         }
-        return cells
+        try scan(x, x, row: y)
+        var cursor = 0
+        while cursor < result.spans.count
+        {
+            if cursor.isMultiple(of: 256) { try Task.checkCancellation() }
+            let run = result.spans[cursor]
+            cursor += 1
+            try scan(run.left, run.right, row: run.row - 1)
+            try scan(run.left, run.right, row: run.row + 1)
+            if run.left.isMultiple(of: Self.side) { try scan(run.left - 1, run.left - 1, row: run.row) }
+            if (run.right + 1).isMultiple(of: Self.side) { try scan(run.right + 1, run.right + 1, row: run.row) }
+        }
+        return result
     }
 
-    private func roofHeight(_ cells: [Int32]) throws -> Float
+    private func touchesGap(_ run: Span) throws -> Bool
     {
-        var histogram: [Int: Int] = [:]
-        for (offset, cell) in cells.enumerated()
+        func missing(_ x: Int, _ row: Int, _ count: Int) throws -> Bool
         {
-            if offset.isMultiple(of: 16384) { try Task.checkCancellation() }
-            histogram[Int((heights[Int(cell)] * 10).rounded()), default: 0] += 1
+            guard x >= 0, x < width, row >= 0, row < depth,
+                  let tile = try grid.existing(grid.key(x: x, y: row)) else { return true }
+            let start = EarthBuildingGrid.index(x: x, y: row)
+            return tile.heights[start ..< start + count].contains { !$0.isFinite }
         }
-        var rank = cells.count * 96 / 100
-        for key in histogram.keys.sorted()
-        {
-            rank -= histogram[key, default: 0]
-            if rank < 0 { return Float(key) / 10 }
-        }
-        throw EarthUSDZExportError.sourceChanged
+        let length = run.right - run.left + 1
+        return try missing(run.left - 1, run.row, 1) || missing(run.right + 1, run.row, 1) ||
+            missing(run.left, run.row - 1, length) || missing(run.left, run.row + 1, length)
     }
 
-    private func append(_ cells: [Int32], ground: Float, roof: Float, meshes: inout [EarthMesh], incomplete: inout Int) throws
+    private func append(_ region: Region, ground: Float, roof: Float, boxes: inout [Box], incomplete: inout Int) throws
     {
-        // Only the left and right extrema of each row can support a bounding line.
         var rows: [Int: ClosedRange<Int>] = [:]
         var clipped = false
-        for (offset, cell) in cells.enumerated()
+        for run in region.spans
         {
-            if offset.isMultiple(of: 16384) { try Task.checkCancellation() }
-            let i = Int(cell), row = i / width, x = i % width
-            let line = rows[row] ?? x ... x
-            rows[row] = min(line.lowerBound, x) ... max(line.upperBound, x)
-            if x == 0 || row == 0 || x == width - 1 || row == depth - 1 ||
-                !heights[i - 1].isFinite || !heights[i + 1].isFinite ||
-                !heights[i - width].isFinite || !heights[i + width].isFinite { clipped = true }
+            try Task.checkCancellation()
+            let line = rows[run.row] ?? run.left ... run.right
+            rows[run.row] = min(line.lowerBound, run.left) ... max(line.upperBound, run.right)
+            if !clipped { clipped = try touchesGap(run) }
         }
-        // A single row or column can look wide enough when samples are far apart.
-        guard rows.count > 1, rows.values.contains(where: { $0.lowerBound < $0.upperBound }) else { return }
         var points: [SIMD2<Double>] = []
         for (row, line) in rows
         {
             for column in [line.lowerBound, line.upperBound]
-            { points.append(SIMD2(Double(column) - Double(width - 1) / 2, Double(row) - Double(depth - 1) / 2) * step) }
+            { points.append(SIMD2(Double(column) - Double(width - 1) / 2, Double(row) - Double(depth - 1) / 2) * Self.step) }
         }
         var bestArea = Double.infinity
         var axis = SIMD2<Double>(1, 0), center = SIMD2<Double>.zero, size = SIMD2<Double>.zero
@@ -252,7 +311,7 @@ struct EarthBuildingBoxes
                 low = simd_min(low, local)
                 high = simd_max(high, local)
             }
-            let extent = high - low + SIMD2(repeating: step)
+            let extent = high - low + SIMD2(repeating: Self.step)
             let area = extent.x * extent.y
             if area < bestArea
             {
@@ -262,32 +321,44 @@ struct EarthBuildingBoxes
                 axis = a
             }
         }
-        guard min(size.x, size.y) >= 4, Double(cells.count) * step * step >= bestArea * 0.22 else { return }
-        guard meshes.count < 4096 else { throw EarthUSDZExportError.requirements(["More than 4096 boxes detected. Choose a smaller area."]) }
+        guard min(size.x, size.y) >= 4, Double(region.count) * Self.step * Self.step >= bestArea * 0.22 else { return }
         if clipped { incomplete += 1 }
         let origin = east * center.x + south * center.y
         let right = east * axis.x + south * axis.y
-        let x = SIMD3(Float(right.x), 0, Float(right.y)), y = SIMD3<Float>(0, 1, 0)
-        let z = simd_cross(x, y)
-        let middle = SIMD3(Float(origin.x), (ground + roof) / 2, Float(origin.y))
-        let axes = [x, y, z]
-        let half = [Float(size.x / 2), (roof - ground) / 2, Float(size.y / 2)]
-        var vertices: [EarthVertex] = []
-        var indices: [UInt32] = []
-        for i in 0 ..< 3
+        boxes.append(Box(
+            center: SIMD3(Float(origin.x), (ground + roof) / 2, Float(origin.y)),
+            axis: SIMD3(Float(right.x), 0, Float(right.y)),
+            halfSize: SIMD3(Float(size.x / 2), (roof - ground) / 2, Float(size.y / 2))
+        ))
+    }
+
+    struct Box: Sendable
+    {
+        let center: SIMD3<Float>
+        let axis: SIMD3<Float>
+        let halfSize: SIMD3<Float>
+
+        func mesh(id: Int) -> EarthMesh
         {
-            let u = (i + 1) % 3, v = (i + 2) % 3
-            for sign: Float in [-1, 1]
+            let up = SIMD3<Float>(0, 1, 0)
+            let axes = [axis, up, simd_cross(axis, up)]
+            var vertices: [EarthVertex] = []
+            var indices: [UInt32] = []
+            for i in 0 ..< 3
             {
-                let normal = axes[i] * sign
-                let face = middle + normal * half[i]
-                let along = axes[u] * half[u], across = axes[v] * (half[v] * sign)
-                let start = UInt32(vertices.count)
-                for p in [face - along - across, face + along - across, face + along + across, face - along + across]
-                { vertices.append(EarthVertex(position: p, normal: normal, textureCoordinate: .zero, color: SIMD4(repeating: 1))) }
-                indices += [start, start + 1, start + 2, start, start + 2, start + 3]
+                let u = (i + 1) % 3, v = (i + 2) % 3
+                for sign: Float in [-1, 1]
+                {
+                    let normal = axes[i] * sign
+                    let face = center + normal * halfSize[i]
+                    let along = axes[u] * halfSize[u], across = axes[v] * (halfSize[v] * sign)
+                    let start = UInt32(vertices.count)
+                    for p in [face - along - across, face + along - across, face + along + across, face - along + across]
+                    { vertices.append(EarthVertex(position: p, normal: normal, textureCoordinate: .zero, color: SIMD4(repeating: 1))) }
+                    indices += [start, start + 1, start + 2, start, start + 2, start + 3]
+                }
             }
+            return EarthMesh(id: id, name: "Building Box \(id + 1)", vertices: vertices, triangleIndices: indices, materialIndex: 0)
         }
-        meshes.append(EarthMesh(id: meshes.count, name: "Building Box \(meshes.count + 1)", vertices: vertices, triangleIndices: indices, materialIndex: 0))
     }
 }

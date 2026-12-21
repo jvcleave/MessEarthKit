@@ -611,27 +611,32 @@ if plan.canExport, let count = plan.buildingBoxCount {
 }
 ```
 
-The sampling grid follows the requested footprint across part boundaries.
-Spacing starts at 0.5 m. For larger areas or long strips the worker
-increases spacing equally on both axes, rounding up to the next centimeter
-to stay within the grid budget. A 4 km by 3 km request uses 1 m samples.
-The footprint and output coordinates stay in meters. Small or nearby roofs
-may be missed or merged when sampling is coarse.
+The grid follows the requested footprint and rotation at fixed 0.5 m
+spacing. Each 256 by 256 tile covers 128 m per side. Unobserved tiles
+occupy no sample storage. The worker caches 128 tiles (40 MiB of height
+and visitation arrays). It pages other tiles through an anonymous temporary
+file reclaimed when the worker releases the grid, including on cancellation.
+Allow temporary space of up to 320 KiB per observed tile. This cache
+excludes source decoding, the tile directory, connected spans and fitted
+boxes. Horizontal spans join across tile edges and prepared parts.
 The worker estimates a single street level from the lower fifth of observed
 heights, ignores gaps and looks for connected surfaces at least 13 m above
 that level. It filters out regions below 95 m² and boxes narrower than 4 m.
-Each mass needs at least four samples spanning multiple rows and columns.
 For tall connected regions it looks for distinct upper roofs. A rectangle
 fitted at one-degree intervals and a 96th-percentile roof height approximate
 each mass. Adjoining roofs can merge, and trees or sloping ground can affect
 the estimate. The fitted rectangle can extend beyond the sampled footprint.
-No qualifying masses produces an error. Limits are 12 million grid cells,
-16,384 cells per side and 4,096 boxes.
+An empty result fails explicitly.
 
 The `buildingBoxesV1` profile writes version 2 metadata. Source selections,
-origin and attribution describe the entire input. The output uses one
-combined model layer with named meshes, flat normals and a shared neutral
-material. `buildingGroundMeters` is the estimated local Y of the base.
+origin and attribution describe the entire input. The plan stores fitted
+dimensions, orientation and placement. During writing, the worker expands up
+to 4,096 boxes per output layer, numbered consecutively from model 1 in a
+single USDZ. Each layer has flat normals and one neutral material. Mesh
+display names are unique across the file. Original single-layer deliveries
+remain readable. Earlier readers may reject files spanning multiple layers.
+The destination profile, ZIP32 package and viewer resource checks still
+apply. `buildingGroundMeters` is the estimated local Y of the base.
 `incompleteBoxCount` counts regions touching the grid boundary or missing
 samples. For profiles with `usesBuildingBoxes`, ignore the reduction fields
 and the zero error placeholder. Building fitting has no measured error bound.

@@ -5,8 +5,9 @@
 - Added opt-in [Building Boxes USDZ](docs/TECHNICAL_REFERENCE.md#export-untextured-building-boxes)
   for complete captures, with named untextured boxes, version 2 metadata
   and reader support. Ordinary and reduced USDZ keep version 1.
-- Building Boxes now increases sampling distance for large or long captures
-  while retaining the same grid memory budget and metric thresholds.
+- Building Boxes keeps 0.5 m spacing across large and elongated captures
+  by paging sampled tiles to temporary storage. One USDZ can contain
+  multiple layers of up to 4,096 individually named boxes each.
 
 ## 1.7.0
 

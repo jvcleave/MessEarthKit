@@ -10,8 +10,8 @@ public struct EarthUSDZExportPlan: Sendable
     public var issues: [String] { source.issues }
     public var options: EarthExportOptions { source.options }
     public let optimization: EarthUSDZOptimizationProfile?
-    public var buildingBoxCount: Int? { boxes?.meshes.count }
-    let boxes: EarthBuildingBoxes.Result?
+    public var buildingBoxCount: Int? { buildings?.boxes.count }
+    let buildings: EarthBuildingBoxes.Result?
     let identity: EarthCaptureIdentity?
     let source: EarthUSDZExportSelection
 }
@@ -53,7 +53,12 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
 
     public let buildingGroundMeters: Float?
     public let incompleteBoxCount: Int?
-    var layerIDs: [Int] { optimization?.usesBuildingBoxes == true ? [1] : selectedModels }
+    // A box layer is a batch of output meshes, independent of source model IDs.
+    var layerIDs: [Int]
+    {
+        guard optimization?.usesBuildingBoxes == true else { return selectedModels }
+        return Array(1 ... (1 + (triangleCount / 12 - 1) / EarthBuildingBoxes.boxesPerLayer))
+    }
 
     func validate() throws
     {
@@ -62,7 +67,8 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
             guard formatVersion == 2, triangleCount > 0, captureIdentity != nil, preparationComplete, coversEntireSource,
                   options == EarthBuildingBoxes.options, buildingGroundMeters?.isFinite == true,
                   let incompleteBoxCount, (0 ... triangleCount / 12).contains(incompleteBoxCount),
-                  triangleCount.isMultiple(of: 12), triangleCount <= 4096 * 12,
+                  triangleCount.isMultiple(of: 12),
+                  triangleCount / 12 <= EarthBuildingBoxes.archiveCapacity,
                   vertexCount == triangleCount * 2, maximumErrorMeters == 0, glbDestinationProfile == nil
             else { throw EarthUSDZExportError.sourceChanged }
         }
@@ -160,14 +166,17 @@ public actor EarthUSDZExporter
             }
             guard models.count == count else { throw EarthUSDZExportError.sourceChanged }
         }
-        let boxes = try sampler?.fit()
-        if let boxes
+        let buildings = try sampler?.fit()
+        if let buildings
         {
-            let output = try EarthCaptureGeometryEstimate(vertices: boxes.meshes.count * 24, indices: boxes.meshes.count * 36)
+            guard buildings.boxes.count <= EarthBuildingBoxes.archiveCapacity
+            else
+            { throw EarthUSDZExportError.requirements(["Building geometry exceeds the ZIP32 member limit."]) }
+            let output = try EarthCaptureGeometryEstimate(vertices: buildings.boxes.count * 24, indices: buildings.boxes.count * 36)
             issues += EarthGLBExporter.requirementIssues(output, profile: destination)
         }
         let source = EarthUSDZExportSelection(selectedModelCount: count, estimate: estimate, coversEntireSource: snapshot.coversEntireSource && count == snapshot.modelCount, options: options, issues: Array(Set(issues)).sorted(), collection: snapshot, models: models)
-        return EarthUSDZExportPlan(optimization: optimization, boxes: boxes, identity: identity, source: source)
+        return EarthUSDZExportPlan(optimization: optimization, buildings: buildings, identity: identity, source: source)
     }
 
     /// Metadata inspection only. Caller owns file authorization; geometry/images
@@ -242,7 +251,7 @@ public actor EarthUSDZExporter
                     {
                         sourceVertices = try EarthCaptureGeometryEstimate.sum(sourceVertices, mesh.vertices.count)
                         sourceTriangles = try EarthCaptureGeometryEstimate.sum(sourceTriangles, mesh.triangleIndices.count / 3)
-                        if plan.boxes != nil { continue }
+                        if plan.buildings != nil { continue }
                         if let optimization = plan.optimization
                         {
                             do
@@ -255,32 +264,44 @@ public actor EarthUSDZExporter
                         }
                         else { meshes.append(mesh) }
                     }
-                    if plan.boxes != nil { return }
+                    if plan.buildings != nil { return }
                     let count = try EarthUSDZGeometry.write(meshes, options: plan.options, fileURL: geometry)
                     vertices = try EarthCaptureGeometryEstimate.sum(vertices, count)
                     for mesh in meshes { triangles = try EarthCaptureGeometryEstimate.sum(triangles, mesh.triangleIndices.count / 3) }
                     try EarthUSDZShading.write(meshes: meshes, materials: capture.materials, geometryName: geometry.lastPathComponent, options: plan.options, optimization: plan.optimization, fileURL: appearance, staging: staging, textures: &textures)
                 }
                 attributions.formUnion(capture.attributions)
-                if plan.boxes == nil
+                if plan.buildings == nil
                 {
                     payloads.append((geometry.lastPathComponent, geometry))
                     payloads.append((appearance.lastPathComponent, appearance))
                 }
                 progress(EarthGLBExportProgress(phase: .writing, completedModels: ordinal + 1, totalModels: plan.selectedModelCount))
             }
-            if let boxes = plan.boxes
+            if let buildings = plan.buildings
             {
-                let geometry = staging.appendingPathComponent("model1.usdc")
-                let appearance = staging.appendingPathComponent("model1.usda")
-                vertices = try autoreleasepool { try EarthUSDZGeometry.write(boxes.meshes, options: plan.options, fileURL: geometry) }
-                triangles = boxes.meshes.count * 12
-                try EarthUSDZShading.write(meshes: boxes.meshes, materials: [EarthBuildingBoxes.material], geometryName: geometry.lastPathComponent, preserveGLBAttributes: true, options: plan.options, optimization: plan.optimization, fileURL: appearance, staging: staging, textures: &textures)
-                payloads.append((geometry.lastPathComponent, geometry))
-                payloads.append((appearance.lastPathComponent, appearance))
+                let batchSize = EarthBuildingBoxes.boxesPerLayer
+                for start in stride(from: 0, to: buildings.boxes.count, by: batchSize)
+                {
+                    try Task.checkCancellation()
+                    let stem = "model" + String(start / batchSize + 1)
+                    let geometry = staging.appendingPathComponent(stem + ".usdc")
+                    let appearance = staging.appendingPathComponent(stem + ".usda")
+                    let end = min(start + batchSize, buildings.boxes.count)
+                    try autoreleasepool
+                    {
+                        let meshes = (start ..< end).map { buildings.boxes[$0].mesh(id: $0) }
+                        let count = try EarthUSDZGeometry.write(meshes, options: plan.options, fileURL: geometry)
+                        vertices = try EarthCaptureGeometryEstimate.sum(vertices, count)
+                        try EarthUSDZShading.write(meshes: meshes, materials: [EarthBuildingBoxes.material], geometryName: geometry.lastPathComponent, preserveGLBAttributes: true, options: plan.options, optimization: plan.optimization, fileURL: appearance, staging: staging, textures: &textures)
+                    }
+                    payloads.append((geometry.lastPathComponent, geometry))
+                    payloads.append((appearance.lastPathComponent, appearance))
+                }
+                triangles = buildings.boxes.count * 12
             }
             let metadata = EarthUSDZExportMetadata(
-                formatVersion: plan.boxes == nil ? 1 : 2,
+                formatVersion: plan.buildings == nil ? 1 : 2,
                 sourceIdentifier: current.sourceIdentifier,
                 geographicOrigin: current.geographicOrigin,
                 captureIdentity: plan.identity,
@@ -297,8 +318,8 @@ public actor EarthUSDZExporter
                 vertexCount: vertices,
                 triangleCount: triangles,
                 maximumErrorMeters: error,
-                buildingGroundMeters: plan.boxes?.ground,
-                incompleteBoxCount: plan.boxes?.incomplete
+                buildingGroundMeters: plan.buildings?.ground,
+                incompleteBoxCount: plan.buildings?.incomplete
             )
             try metadata.validate()
             let info = try JSONEncoder().encode(metadata)

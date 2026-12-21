@@ -29,7 +29,8 @@ public actor EarthUSDZExportReader
             try metadata.validate()
             guard limits.maximumVertices > 0, limits.maximumNodes > 0,
                   metadata.vertexCount <= limits.maximumVertices, metadata.triangleCount <= limits.maximumVertices,
-                  metadata.selectedModels.count <= limits.maximumNodes
+                  metadata.selectedModels.count <= limits.maximumNodes,
+                  metadata.optimization?.usesBuildingBoxes != true || metadata.triangleCount / 12 <= limits.maximumNodes
             else { throw EarthImportError.limitExceeded("Exported USDZ geometry or nodes.") }
             // Exact root/reference structure prevents this read contract from
             // accidentally admitting a different composed USD scene.
@@ -51,6 +52,12 @@ public actor EarthUSDZExportReader
                 let parsed = try EarthUSDZAppearanceReader(text: text, geometryName: geometry)
                 let meshNodes = parsed.nodes.keys.filter { $0.hasPrefix("/Model/Geom/Mesh") }
                 guard !meshNodes.isEmpty else { throw EarthUSDZArchiveReader.invalid() }
+                if metadata.optimization?.usesBuildingBoxes == true
+                {
+                    let offset = (model - 1) * EarthBuildingBoxes.boxesPerLayer
+                    let count = min(EarthBuildingBoxes.boxesPerLayer, metadata.triangleCount / 12 - offset)
+                    guard meshNodes.count == count else { throw EarthUSDZArchiveReader.invalid() }
+                }
                 for path in meshNodes
                 {
                     guard let ordinal = Int(path.dropFirst("/Model/Geom/Mesh".count)) else { throw EarthUSDZArchiveReader.invalid() }

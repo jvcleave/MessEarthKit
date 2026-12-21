@@ -19,7 +19,7 @@ private func surface(_ x: ClosedRange<Float>, _ z: ClosedRange<Float>, height: F
 @Test func buildingBoxesJoinRotatedPartsAndIgnoreSpire() throws
 {
     let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 70, depthMeters: 45, rotationDegrees: 17)
-    var field = try EarthBuildingBoxes(request: request)
+    let field = try EarthBuildingBoxes(request: request)
     try field.consume(surface(-60 ... 60, -60 ... 60, height: 150))
     #expect(throws: EarthUSDZExportError.self) { try field.fit() }
     let angle = Float.pi / 6
@@ -27,8 +27,8 @@ private func surface(_ x: ClosedRange<Float>, _ z: ClosedRange<Float>, height: F
     { try field.consume(surface(x, -6 ... 6, height: 210, angle: angle)) }
     try field.consume(surface(-1 ... 1, -1 ... 1, height: 270))
     let fit = try field.fit()
-    #expect(fit.meshes.count == 1 && fit.incomplete == 0)
-    let mesh = try #require(fit.meshes.first)
+    #expect(fit.boxes.count == 1 && fit.incomplete == 0)
+    let mesh = try #require(fit.boxes.first).mesh(id: 0)
     let axis = SIMD3(cos(angle), Float(0), sin(angle))
     let span = mesh.vertices.map { abs(simd_dot($0.position, axis)) }
     #expect(abs((span.max() ?? 0) - 14) < 0.6)
@@ -44,35 +44,35 @@ private func surface(_ x: ClosedRange<Float>, _ z: ClosedRange<Float>, height: F
 @Test func buildingBoxesSeparateTowersAndReportClippedRoofs() throws
 {
     let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 60, depthMeters: 60)
-    var field = try EarthBuildingBoxes(request: request)
+    let field = try EarthBuildingBoxes(request: request)
     try field.consume(surface(-30 ... 30, -30 ... 30, height: 0))
     try field.consume(surface(-30 ... 22, -12 ... 12, height: 18))
     try field.consume(surface(-35 ... -15, -6 ... 6, height: 80))
     try field.consume(surface(5 ... 18, -6 ... 6, height: 65))
     let fit = try field.fit()
-    #expect(fit.meshes.count == 2 && fit.incomplete == 1)
-    #expect(fit.meshes.allSatisfy { $0.vertices.map(\.position.y).min() == 0 })
+    #expect(fit.boxes.count == 2 && fit.incomplete == 1)
+    #expect(fit.boxes.allSatisfy { $0.mesh(id: 0).vertices.map(\.position.y).min() == 0 })
 }
 
 @Test func buildingBoxesFitLargeAndLongSelectionsInMeters() throws
 {
-    // Both requests need 1 m spacing, one for total area and one for length.
+    // Both footprints previously downsampled to 1 m. Preserve half-meter offsets.
     for (width, depth) in [(4000.0, 3000.0), (16384.0, 80.0)]
     {
         let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: width, depthMeters: depth, rotationDegrees: 30)
-        var field = try EarthBuildingBoxes(request: request)
+        let field = try EarthBuildingBoxes(request: request)
         let angle = Float.pi / 6
         try field.consume(surface(870 ... 950, -35 ... 35, height: 120, angle: angle))
-        try field.consume(surface(890 ... 910, -5 ... 5, height: 155, angle: angle))
+        try field.consume(surface(890.5 ... 910.5, -5 ... 5, height: 155, angle: angle))
         try field.consume(surface(920 ... 930, -4 ... 4, height: 155, angle: angle))
         let fit = try field.fit()
-        #expect(fit.meshes.count == 1 && fit.incomplete == 0)
-        let mesh = try #require(fit.meshes.first)
+        #expect(fit.boxes.count == 1 && fit.incomplete == 0)
+        let mesh = try #require(fit.boxes.first).mesh(id: 0)
         let long = SIMD3(cos(angle), Float(0), sin(angle))
         let short = SIMD3(-sin(angle), Float(0), cos(angle))
         for vertex in mesh.vertices
         {
-            #expect(abs(abs(simd_dot(vertex.position, long) - 900) - 10) < 0.01)
+            #expect(abs(abs(simd_dot(vertex.position, long) - 900.5) - 10) < 0.01)
             #expect(abs(abs(simd_dot(vertex.position, short)) - 5) < 0.01)
             #expect(vertex.position.y == 120 || vertex.position.y == 155)
         }
@@ -109,4 +109,80 @@ private func surface(_ x: ClosedRange<Float>, _ z: ClosedRange<Float>, height: F
     #expect(restored.triangleCount == 12 && restored.meshes.first?.name == "Building Box 1")
     #expect(restored.materials.first?.baseColorTexture == nil)
     #expect(simd_distance(restored.bounds.dimensions, SIMD3(12, 20, 12)) < 0.1)
+}
+
+@Test func buildingBoxesJoinEvictedTilesAcrossBothAxes() throws
+{
+    // The roof spans four tiles and two source meshes, with only two tiles
+    // resident. The unobserved rest of this very large selection stays sparse.
+    let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 65536, depthMeters: 65536)
+    let field = try EarthBuildingBoxes(request: request, residentTiles: 2)
+    try field.consume(surface(-30 ... 30, -30 ... 30, height: 10))
+    for x: ClosedRange<Float> in [-7.5 ... 0, 0 ... 8.5]
+    { try field.consume(surface(x, -5.5 ... 5.5, height: 70)) }
+    let result = try field.fit()
+    #expect(result.boxes.count == 1 && result.incomplete == 0)
+    let box = try #require(result.boxes.first)
+    #expect(simd_distance(box.center, SIMD3(0.5, 40, 0)) < 0.01)
+    #expect(simd_distance(box.halfSize, SIMD3(8, 30, 5.5)) < 0.01)
+}
+
+/// Author a single untextured glTF primitive containing a street plane
+/// and a regular set of disjoint flat roofs, using local Y-up coordinates.
+private func roofGridGLB(count: Int) throws -> Data
+{
+    var binary = Data()
+    func plane(_ x: Float, _ z: Float, _ half: Float, _ y: Float)
+    {
+        for corner in [(-1, -1), (-1, 1), (1, 1), (-1, -1), (1, 1), (1, -1)]
+        {
+            for value: Float in [x + Float(corner.0) * half, y, z + Float(corner.1) * half, 0, 1, 0]
+            { withUnsafeBytes(of: value.bitPattern.littleEndian) { binary.append(contentsOf: $0) } }
+        }
+    }
+    plane(0, 0, 512, 0)
+    for i in 0 ..< count { plane(Float(i % 65 - 32) * 15, Float(i / 65 - 32) * 15, 5, 25) }
+    let vertices = binary.count / 24
+    let json: [String: Any] = [
+        "asset": ["version": "2.0"], "scene": 0, "scenes": [["nodes": [0]]], "nodes": [["mesh": 0]],
+        "meshes": [["primitives": [["attributes": ["POSITION": 0, "NORMAL": 1]]]]],
+        "buffers": [["byteLength": binary.count]],
+        "bufferViews": [["buffer": 0, "byteStride": 24, "byteLength": binary.count]],
+        "accessors": [
+            ["bufferView": 0, "componentType": 5126, "count": vertices, "type": "VEC3", "min": [-512, 0, -512], "max": [512, 25, 512]],
+            ["bufferView": 0, "byteOffset": 12, "componentType": 5126, "count": vertices, "type": "VEC3"],
+        ],
+    ]
+    var encoded = try JSONSerialization.data(withJSONObject: json)
+    while !encoded.count.isMultiple(of: 4) { encoded.append(32) }
+    var output = Data()
+    for word: UInt32 in [0x46546C67, 2, UInt32(28 + encoded.count + binary.count), UInt32(encoded.count), 0x4E4F534A]
+    { withUnsafeBytes(of: word.littleEndian) { output.append(contentsOf: $0) } }
+    output.append(encoded)
+    for word: UInt32 in [UInt32(binary.count), 0x004E4942]
+    { withUnsafeBytes(of: word.littleEndian) { output.append(contentsOf: $0) } }
+    output.append(binary)
+    return output
+}
+
+@Test func buildingBoxesRoundTripBeyondOneLayer() async throws
+{
+    let parent = try preparationParent()
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 2048, depthMeters: 2048)
+    let transform = simd_double4x4(columns: (SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(1, 0, 0, 0), SIMD4(6378137, 0, 0, 1)))
+    let raw = try preparationArchive(parent: parent, count: 1, sourceOverride: roofGridGLB(count: 4097), transformOverride: transform, requestOverride: request)
+    let profile = try EarthPreparationProfile()
+    let collection = try await EarthModelPreparer().prepare(archive: raw, directoryURL: parent.appendingPathComponent("prepared"), profile: profile)
+    let identity = try EarthCaptureIdentity(locationName: "Grid", request: raw.request, detailName: "Standard")
+    let exporter = EarthUSDZExporter()
+    let plan = try await exporter.preflight(collection: collection, destination: profile, options: EarthBuildingBoxes.options, optimization: .buildingBoxes, identity: identity)
+    try #require(plan.buildingBoxCount == 4097)
+    let result = try await exporter.export(plan: plan, fileURL: parent.appendingPathComponent("grid.usdz"))
+    let info = try #require(await exporter.metadata(fileURL: result.fileURL))
+    #expect(info.selectedModels == [1] && info.layerIDs == [1, 2])
+    #expect(info.triangleCount == 4097 * 12 && info.vertexCount == 4097 * 24)
+    let reopened = try await EarthUSDZExportReader().read(fileURL: result.fileURL)
+    #expect(reopened.meshes.count == 4097 && reopened.identity == identity)
+    #expect(Set(reopened.meshes.map(\.name)) == Set((1 ... 4097).map { "Building Box \($0)" }))
 }

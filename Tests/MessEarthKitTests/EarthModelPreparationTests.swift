@@ -5,7 +5,7 @@ import Testing
 
 /// Builds a valid raw artifact from the independent authored orientation GLB.
 /// Payloads are streamed; many placements reuse a small source asset.
-func preparationArchive(parent: URL, count: Int, largePayloads: Int = 0, uniqueSmallPayloads: Bool = false, compressed: Bool = false, sourceOverride: Data? = nil, transformOverride: simd_double4x4? = nil) throws -> EarthSourceArchive
+func preparationArchive(parent: URL, count: Int, largePayloads: Int = 0, uniqueSmallPayloads: Bool = false, compressed: Bool = false, sourceOverride: Data? = nil, transformOverride: simd_double4x4? = nil, requestOverride: EarthDownloadRequest? = nil) throws -> EarthSourceArchive
 {
     let resources = try precheckFixtureResources(flatNormals: false)
     let original: Data
@@ -16,7 +16,7 @@ func preparationArchive(parent: URL, count: Int, largePayloads: Int = 0, uniqueS
     }
     else { original = resources["/v1/3dtiles/block.glb"]! }
     let directory = parent.appendingPathComponent("raw")
-    let request = try EarthDownloadRequest(center: EarthGeographicOrigin(latitude: 0, longitude: 0), widthMeters: max(20, Double(count) * 20), depthMeters: 20)
+    let request = try requestOverride ?? EarthDownloadRequest(center: EarthGeographicOrigin(latitude: 0, longitude: 0), widthMeters: max(20, Double(count) * 20), depthMeters: 20)
     let index = try EarthAcquisitionIndex(directoryURL: directory, creating: request)
     let run = try index.begin(request: request)
     let assetCount = uniqueSmallPayloads ? count : min(count, largePayloads + 1)
