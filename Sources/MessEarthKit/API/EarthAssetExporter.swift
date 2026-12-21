@@ -10,6 +10,7 @@ public enum EarthAssetExportError: Error, Equatable, Sendable
     case capacityExceeded
     case invalidDelivery
     case invalidMaximumJobs
+    case unsupportedCompactSplit
 }
 
 /// Export one complete package or a set of spatially partitioned areas.
@@ -122,6 +123,35 @@ public actor EarthAssetExporter
         }
         catch EarthAssetError.capacityExceeded { throw EarthAssetExportError.capacityExceeded }
         catch is EarthAssetError { throw EarthAssetExportError.invalidDelivery }
+    }
+
+    /// Write a single lossless Compact v1 package directly from a complete
+    /// preparation. Use .unrestricted for the expanded v4 city limits.
+    public func exportCompactCity(
+        collection: EarthPreparedCollection,
+        directoryURL: URL,
+        delivery: EarthCityDelivery? = nil,
+        maximumJobs: Int = 1,
+        progress: @Sendable (Progress) -> Void = { _ in }
+    ) async throws -> URL
+    {
+        guard !isWorking else { throw EarthCaptureError.alreadyCapturing }
+        guard (1 ... 4).contains(maximumJobs) else { throw EarthAssetExportError.invalidMaximumJobs }
+        guard delivery != .multiplePackages else { throw EarthAssetExportError.unsupportedCompactSplit }
+        isWorking = true
+        defer { isWorking = false }
+        do
+        {
+            let city = EarthAssetCity(collection: collection, maximumJobs: maximumJobs)
+            return try await EarthCompactCity(city: city).export(
+                directoryURL: directoryURL,
+                expanded: delivery == .unrestricted,
+                progress: progress
+            )
+        }
+        catch EarthAssetError.capacityExceeded { throw EarthAssetExportError.capacityExceeded }
+        catch is EarthAssetError, is EarthCompactError { throw EarthAssetExportError.invalidDelivery }
+        catch is CocoaError, is EarthAcquisitionError { throw EarthPreparationError.storage }
     }
 
     private func makePlan(
@@ -439,7 +469,7 @@ public actor EarthAssetExporter
         {
             guard !manager.fileExists(atPath: parent.appendingPathComponent("preparation.sqlite").path),
                   !manager.fileExists(atPath: parent.appendingPathComponent("acquisition.sqlite").path),
-                  parent.pathExtension.lowercased() != "messearth" else { throw EarthPreparationError.invalidDestination }
+                  !["messearth", "messearthcompact"].contains(parent.pathExtension.lowercased()) else { throw EarthPreparationError.invalidDestination }
             parent.deleteLastPathComponent()
         }
         return destination

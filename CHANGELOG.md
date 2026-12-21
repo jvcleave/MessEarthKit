@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.7.0
+
+- Added [experimental single-package Compact v1 export](docs/TECHNICAL_REFERENCE.md#experimental-compact-v1-export)
+  from complete preparations. Use `exportCompactCity` or the integration
+  probe's `--export-earth-compact` option. Each page is stored losslessly.
+  Existing city exports keep their format and defaults.
+- Updated the exact MessEarthAssetKit dependency to 1.2.0. Update any
+  direct pins to the same version. Clients switching exhaustively over
+  `EarthAssetExportError` should handle the new `unsupportedCompactSplit`
+  case.
+
 ## 1.6.0
 
 - Source acquisition accepts completed archives for incremental downloads.

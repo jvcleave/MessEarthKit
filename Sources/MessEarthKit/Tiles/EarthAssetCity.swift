@@ -35,7 +35,58 @@ struct EarthAssetCity
             return try EarthAssetExporter.checkedDestination(folder, source: collection.directoryURL)
         }
         var destinationURL = try destination(delivery)
-        let staging = destinationURL.deletingLastPathComponent().appendingPathComponent(".earth-\(UUID().uuidString).partial")
+        return try await publish(beside: destinationURL, progress: progress)
+        { layout, files, staging in
+            let entries = layout.entries
+            if delivery == nil, let reason = try layout.standardLimit(entries)
+            {
+                guard let chooseLargeCity else { throw EarthAssetExportError.capacityExceeded }
+                delivery = try await chooseLargeCity(EarthCityAssessment(
+                    modelCount: collection.modelCount,
+                    tileCount: estimate.tileCount,
+                    overviewBytes: entries.reduce(0) { $0 + $1.region.overview.byteCount },
+                    isEstimate: false,
+                    limit: reason
+                ))
+                try Task.checkCancellation()
+                destinationURL = try destination(delivery)
+            }
+            let split = delivery == .multiplePackages
+            let groups = try split ? layout.groups() : [entries]
+            var parts: [EarthCityLayout.Part] = []
+            for (index, group) in groups.enumerated()
+            {
+                try Task.checkCancellation()
+                let name = split ? String(format: "Area-%04d.messearth", index + 1) : destinationURL.lastPathComponent
+                let folder = split ? staging.appendingPathComponent(name, isDirectory: true) : staging
+                if split { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false) }
+                let manifest = try layout.manifest(group, expanded: delivery != nil)
+                let catalog = try EarthAssetCatalog(manifestData: manifest)
+                try assemble(catalog, manifest: manifest, name: name, source: files, output: EarthAcquisitionFiles(directoryURL: folder))
+                parts.append(.init(folder: name, manifestSHA256: catalog.sha256, bounds: catalog.bounds, regionCount: group.count))
+            }
+            if split
+            {
+                let inventory = EarthCityLayout.Inventory(sourceSHA256: layout.sourceSHA256, origin: layout.origin, parts: parts)
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+                try EarthAcquisitionFiles(directoryURL: staging).write(encoder.encode(inventory), to: "collection.json")
+            }
+            return destinationURL
+        }
+    }
+
+    /// Both city formats use identical model jobs, source checks and atomic
+    /// publication. A late layout decision may change the final filename.
+    func publish(
+        beside destination: URL,
+        maximumRegions: Int = Int.max,
+        progress: @Sendable (EarthAssetExporter.Progress) -> Void,
+        assemblePages: (EarthCityLayout, EarthAcquisitionFiles, URL) async throws -> URL
+    ) async throws -> URL
+    {
+        guard collection.modelCount <= maximumRegions else { throw EarthAssetExportError.capacityExceeded }
+        let staging = destination.deletingLastPathComponent().appendingPathComponent(".earth-\(UUID().uuidString).partial")
         let manager = FileManager.default
         try manager.createDirectory(at: staging, withIntermediateDirectories: false)
         var published = false
@@ -45,6 +96,7 @@ struct EarthAssetCity
         let files = EarthAcquisitionFiles(directoryURL: scratch)
         let profiles = try EarthCityModel.Profiles()
         let models = try await EarthCityJobs(collection: collection, maximumJobs: maximumJobs).run(
+            maximumRegions: maximumRegions,
             prepare: { id in try await EarthCityModel(collection: collection, id: id, spatial: profiles.spatial) },
             write: { model, firstID in try model.write(firstID: firstID, profiles: profiles, files: files) },
             progress: progress
@@ -59,40 +111,7 @@ struct EarthAssetCity
             coarse: profiles.coarse,
             entries: entries
         )
-        if delivery == nil, let reason = try layout.standardLimit(entries)
-        {
-            guard let chooseLargeCity else { throw EarthAssetExportError.capacityExceeded }
-            delivery = try await chooseLargeCity(EarthCityAssessment(
-                modelCount: models.count,
-                tileCount: estimate.tileCount,
-                overviewBytes: entries.reduce(0) { $0 + $1.region.overview.byteCount },
-                isEstimate: false,
-                limit: reason
-            ))
-            try Task.checkCancellation()
-            destinationURL = try destination(delivery)
-        }
-        let split = delivery == .multiplePackages
-        let groups = try split ? layout.groups() : [entries]
-        var parts: [EarthCityLayout.Part] = []
-        for (index, group) in groups.enumerated()
-        {
-            try Task.checkCancellation()
-            let name = split ? String(format: "Area-%04d.messearth", index + 1) : destinationURL.lastPathComponent
-            let folder = split ? staging.appendingPathComponent(name, isDirectory: true) : staging
-            if split { try manager.createDirectory(at: folder, withIntermediateDirectories: false) }
-            let manifest = try layout.manifest(group, expanded: delivery != nil)
-            let catalog = try EarthAssetCatalog(manifestData: manifest)
-            try assemble(catalog, manifest: manifest, name: name, source: files, output: EarthAcquisitionFiles(directoryURL: folder))
-            parts.append(.init(folder: name, manifestSHA256: catalog.sha256, bounds: catalog.bounds, regionCount: group.count))
-        }
-        if split
-        {
-            let inventory = EarthCityLayout.Inventory(sourceSHA256: layout.sourceSHA256, origin: layout.origin, parts: parts)
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-            try EarthAcquisitionFiles(directoryURL: staging).write(encoder.encode(inventory), to: "collection.json")
-        }
+        let destinationURL = try await assemblePages(layout, files, staging)
         try manager.removeItem(at: scratch)
         let current = try EarthAssetExporter.checkedIndex(collection)
         for model in models
@@ -120,7 +139,7 @@ struct EarthAssetCity
         {
             let file = region.overview
             try FileManager.default.moveItem(at: source.checked(file.name, regularFile: true), to: output.checked(file.name))
-            let bytes = try read(output, name: file.name, count: file.byteCount)
+            let bytes = try Self.read(output, name: file.name, count: file.byteCount)
             try preview.draw(catalog.decode(bytes, regionID: region.id, level: .overview))
         }
         for archive in catalog.packs
@@ -131,11 +150,11 @@ struct EarthAssetCity
                 pack.reserveCapacity(archive.byteCount)
                 for part in archive.pages
                 {
-                    pack.append(try read(source, name: part.file.name, count: part.file.byteCount))
+                    pack.append(try Self.read(source, name: part.file.name, count: part.file.byteCount))
                     try FileManager.default.removeItem(at: source.checked(part.file.name, regularFile: true))
                 }
                 try output.write(pack, to: archive.name)
-                let bytes = try read(output, name: archive.name, count: archive.byteCount)
+                let bytes = try Self.read(output, name: archive.name, count: archive.byteCount)
                 for part in archive.pages
                 {
                     _ = try catalog.decode(bytes[part.range], regionID: part.regionID, refinement: part.level)
@@ -146,7 +165,7 @@ struct EarthAssetCity
         try preview.write(name: String(name.dropLast(".messearth".count)), catalog: catalog, files: output)
     }
 
-    private func read(_ files: EarthAcquisitionFiles, name: String, count: Int) throws -> Data
+    static func read(_ files: EarthAcquisitionFiles, name: String, count: Int) throws -> Data
     {
         try Task.checkCancellation()
         let handle = try FileHandle(forReadingFrom: files.checked(name, regularFile: true))

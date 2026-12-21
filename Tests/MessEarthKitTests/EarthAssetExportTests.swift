@@ -7,7 +7,13 @@ import Testing
 /// Widen the authored four-meter block to meet its neighbor and raise the box
 /// to eight meters. A coplanar center vertex gives the simplifier work it can
 /// do without touching the four protected corners or changing the UV plane.
-func adjacentBlocks(_ parent: URL, blended: Bool = false, count: Int = 2, largeTexture: Bool = false) async throws -> EarthPreparedCollection
+func adjacentBlocks(
+    _ parent: URL,
+    blended: Bool = false,
+    count: Int = 2,
+    largeTexture: Bool = false,
+    texturePNG: Data? = nil
+) async throws -> EarthPreparedCollection
 {
     let resources = try precheckFixtureResources(flatNormals: false)
     let glb = try #require(resources["/v1/3dtiles/block.glb"])
@@ -40,6 +46,7 @@ func adjacentBlocks(_ parent: URL, blended: Bool = false, count: Int = 2, largeT
     for i in 0 ..< 3 { accessors[i]["count"] = 5 }
     accessors[3]["count"] = 12
     buffers[0]["byteLength", default: 0] += delta
+    var replacement = texturePNG
     if largeTexture
     {
         // Exactly 8 MiB of native texels. Geometry pushes one indivisible
@@ -57,10 +64,14 @@ func adjacentBlocks(_ parent: URL, blended: Bool = false, count: Int = 2, largeT
         let destination = try #require(CGImageDestinationCreateWithData(png, "public.png" as CFString, 1, nil))
         CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
         try #require(CGImageDestinationFinalize(destination))
+        replacement = png as Data
+    }
+    if let replacement
+    {
         let offset = try #require(views[4]["byteOffset"])
         binary = Data(binary.prefix(offset))
-        binary.append(png as Data)
-        views[4]["byteLength"] = png.length
+        binary.append(replacement)
+        views[4]["byteLength"] = replacement.count
         buffers[0]["byteLength"] = binary.count
         while !binary.count.isMultiple(of: 4) { binary.append(0) }
     }

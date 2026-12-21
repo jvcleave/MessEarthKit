@@ -166,6 +166,11 @@ func partialSourceKeepsPolicyThroughReopenAndExtraction(_ policy: EarthDetailPol
     let manifest = try Data(contentsOf: city.appendingPathComponent("manifest.json"))
     let catalog = try EarthAssetCatalog(manifestData: manifest)
     #expect(catalog.manifest.regions.count == count)
+    let compact = try await EarthAssetExporter().exportCompactCity(
+        collection: prepared,
+        directoryURL: parent.appendingPathComponent("Area.messearthcompact")
+    )
+    try checkCompactCity(compact, reference: city)
 }
 
 @Test(arguments: [EarthDetailPolicy.allowGaps, .bestAvailable])

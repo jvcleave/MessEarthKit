@@ -5,6 +5,18 @@ import MessEarthKit
 do
 {
     let option = CommandLine.arguments.dropFirst().first
+    if option == "--export-earth-compact"
+    {
+        let arguments = CommandLine.arguments
+        guard arguments.count == 4 else { throw EarthImportError.invalidContent("Expected prepared-folder new.messearthcompact") }
+        let collection = try await EarthPreparedCollection.open(directoryURL: URL(fileURLWithPath: arguments[2], isDirectory: true))
+        _ = try await EarthAssetExporter().exportCompactCity(
+            collection: collection,
+            directoryURL: URL(fileURLWithPath: arguments[3], isDirectory: true)
+        )
+        print("Compact package verified and published.")
+        exit(0)
+    }
     if option == "--export-earth-city"
     {
         let arguments = CommandLine.arguments

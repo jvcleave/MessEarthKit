@@ -3,7 +3,8 @@
 MessEarthKit is a Swift package for capturing and processing geographic 3D
 models on macOS. Load a local tileset or GLB, acquire Google Photorealistic
 3D Tiles into a resumable archive, prepare large models in parts and export
-GLB, USDZ or offline `.messearth` packages.
+GLB, USDZ, offline `.messearth` packages or lossless
+[Compact v1 cities](docs/TECHNICAL_REFERENCE.md#experimental-compact-v1-export).
 
 The library returns geometry, materials, images and placement data. Your
 application manages file authorization, rendering and the lifetime of each
@@ -18,7 +19,7 @@ mixed coverage, see [how to skip gaps or retain coarser tiles](docs/TECHNICAL_RE
 
 ## SwiftPM
 
-The [1.6.0 package](https://github.com/jvcleave/MessEarthKit/tree/1.6.0)
+The [1.7.0 package](https://github.com/jvcleave/MessEarthKit/tree/1.7.0)
 requires **macOS 15.6+** and **Swift 6.2+**. It exposes the `MessEarthKit` library.
 Your app supplies file access and rendering.
 
@@ -26,14 +27,14 @@ Your app supplies file access and rendering.
 
 In Xcode, choose **File → Add Package Dependencies**, enter
 [`https://github.com/jvcleave/MessEarthKit.git`](https://github.com/jvcleave/MessEarthKit.git),
-choose **Up to Next Major Version** starting at **1.6.0**, and add the
+choose **Up to Next Major Version** starting at **1.7.0**, and add the
 **MessEarthKit** product to your app target.
 See Apple's [package dependency guide](https://developer.apple.com/documentation/xcode/adding-package-dependencies-to-your-app).
 
 Add the package to the `dependencies` array in `Package.swift`.
 
 ```swift
-.package(url: "https://github.com/jvcleave/MessEarthKit.git", from: "1.6.0")
+.package(url: "https://github.com/jvcleave/MessEarthKit.git", from: "1.7.0")
 ```
 
 Link the library in your target’s dependencies.
@@ -43,8 +44,8 @@ Link the library in your target’s dependencies.
 ```
 
 Use an exact version or Git revision when you need a fixed integration.
-The SDK uses [MessEarthAssetKit 1.1.0](https://github.com/jvcleave/MessEarthAssetKit/tree/1.1.0)
-for `.messearth` export. To read a delivered asset independently, use
+The SDK uses [MessEarthAssetKit 1.2.0](https://github.com/jvcleave/MessEarthAssetKit/tree/1.2.0)
+for `.messearth` and `.messearthcompact` export. To read a delivered asset independently, use
 [the standalone library](https://github.com/jvcleave/MessEarthAssetKit#installation).
 SwiftPM resolves [MessGLBKit](https://github.com/jvcleave/MessGLBKit), which
 includes the GLTFKit2 and Draco frameworks in its checkout. See

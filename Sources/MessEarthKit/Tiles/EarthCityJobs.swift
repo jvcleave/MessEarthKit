@@ -35,6 +35,7 @@ struct EarthCityJobs
     let maximumJobs: Int
 
     func run(
+        maximumRegions: Int = Int.max,
         memoryBudget: () -> Int = availableBytes,
         prepare: @escaping @Sendable (Int) async throws -> EarthCityModel,
         write: @escaping @Sendable (EarthCityModel, Int) async throws -> EarthCityModel.Written,
@@ -75,6 +76,7 @@ struct EarthCityJobs
             var nextToWrite = 0
             var completed = 0
             var previousID = 0
+            var remainingRegions = maximumRegions
             var ids = RegionIDs()
             while completed < collection.modelCount
             {
@@ -111,6 +113,8 @@ struct EarthCityJobs
                         while let ready = waiting.removeValue(forKey: nextToWrite)
                         {
                             try checkRunning()
+                            guard ready.pieces.count <= remainingRegions else { throw EarthAssetExportError.capacityExceeded }
+                            remainingRegions -= ready.pieces.count
                             let firstID = try ids.reserve(modelID: ready.modelID, count: ready.pieces.count)
                             let index = nextToWrite
                             group.addTask

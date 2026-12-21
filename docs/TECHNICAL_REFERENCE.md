@@ -190,7 +190,7 @@ This SDK API writes a `.messearth` package or a set of spatial
 areas from a ready prepared collection. For multi-level geographic delivery,
 see [v3 and v4 city profiles](#export-a-complete-city-from-one-capture).
 
-Each exported package includes a [thumbnail and metadata](https://github.com/jvcleave/MessEarthAssetKit/blob/1.1.0/docs/FORMAT.md#optional-preview).
+Each exported package includes a [thumbnail and metadata](https://github.com/jvcleave/MessEarthAssetKit/blob/1.2.0/docs/FORMAT.md#optional-preview).
 The exporter draws the verified overview pages in sequence into a 512 × 320
 image and writes both files before publishing the package. The preview uses
 nearest texel sampling at the overview resolution. Preflight byte counts
@@ -222,7 +222,7 @@ catalog in the plan. Inspect `regionCount`, `overviewByteCount` (pages only),
 `outputByteCount` and `manifestSHA256` before export. The single-package
 profile requires each model to fit one page. Its source bytes and packed
 detail estimate must each fit 128 MiB. The encoded detail, combined overview
-and manifest face additional [format limits](https://github.com/jvcleave/MessEarthAssetKit/blob/1.1.0/docs/FORMAT.md).
+and manifest face additional [format limits](https://github.com/jvcleave/MessEarthAssetKit/blob/1.2.0/docs/FORMAT.md).
 Smaller preparation units may be necessary. Peak memory during import,
 optimization or texture decoding can exceed these file size limits.
 
@@ -233,9 +233,9 @@ the directory with an exclusive rename. Cancellation before publication
 discards staging. Existing destinations are never replaced. Failures propagate
 as SDK, codec export (`EarthAssetExportError`) or file errors.
 
-The standalone [MessEarthAssetKit package](https://github.com/jvcleave/MessEarthAssetKit/blob/1.1.0/README.md)
+The standalone [MessEarthAssetKit package](https://github.com/jvcleave/MessEarthAssetKit/blob/1.2.0/README.md)
 documents the byte layout, bounded reading and reference fixture. The SDK and
-its export tests depend on the same 1.1.0 library product.
+its export tests depend on the same 1.2.0 library product.
 
 #### Export spatial areas
 
@@ -345,7 +345,7 @@ Each of its 4 by 4 finer cells must be present. Selection includes every
 stacked tile across model boundaries. The exporter rejects unsupported
 layouts or an empty selected tile before publication.
 
-The [version 2 package](https://github.com/jvcleave/MessEarthAssetKit/blob/1.1.0/docs/FORMAT.md#overview-and-detail)
+The [version 2 package](https://github.com/jvcleave/MessEarthAssetKit/blob/1.2.0/docs/FORMAT.md#overview-and-detail)
 keeps a complete distant view. One region pairs the reduced base column
 with the compacted native detail. The native triangles keep their positions
 and textures. A short vertical skirt along exposed outward edges reduces
@@ -411,7 +411,7 @@ can keep many more triangles than the target. Native pages retain the
 spatial writer's exact vertex compaction, indices, UVs and decoded pixels.
 The standard v3 budget allows 4,096 regions, 8,192 source draws, 320 MiB
 of overview pages, 96 detail packs and a 4 MiB manifest. See the
-[city reader contract](https://github.com/jvcleave/MessEarthAssetKit/blob/1.1.0/docs/FORMAT.md#city-packs)
+[city reader contract](https://github.com/jvcleave/MessEarthAssetKit/blob/1.2.0/docs/FORMAT.md#city-packs)
 for byte limits, packing order and random access.
 
 #### Large cities and v4
@@ -465,6 +465,56 @@ Both layouts require a v4 reader such as MessEarthAssetKit 1.1.0. They
 preserve the original geographic frame, credits and all four page levels.
 The same validation and exclusive publication rules apply to the entire
 result. GLB and USDZ settings do not change this export.
+
+#### Experimental Compact v1 export
+
+The opt-in `EarthAssetExporter.exportCompactCity` workflow writes one
+`.messearthcompact` directory from a ready preparation. It uses the
+[Compact format](https://github.com/jvcleave/MessEarthAssetKit/blob/1.2.0/docs/FORMAT.md#mess-earth-compact-v1)
+from MessEarthAssetKit 1.2.0.
+
+```sh
+scratch="$HOME/Library/Developer/Xcode/DerivedData/MessEarthKit/swiftpm"
+swift run --arch arm64 --scratch-path "$scratch" \
+  MessEarthKitIntegrationProbe --export-earth-compact "$prepared" "$output"
+```
+
+Set `prepared` to the prepared directory and `output` to a new path ending
+in `.messearthcompact`. The probe uses standard v3 limits. In Swift, use
+a file URL for the new directory and keep access to both locations until
+the export returns.
+
+```swift
+let compact = try await EarthAssetExporter().exportCompactCity(
+    collection: prepared,
+    directoryURL: outputURL,
+    maximumJobs: 2
+)
+```
+
+The default uses the same v3 limits as `exportCity`. Pass
+`delivery: .unrestricted` for a v4 logical city with up to 65,536
+regions and a 64 MiB embedded manifest. Both reject capacity overflow
+with `EarthAssetExportError.capacityExceeded`. Requesting
+`.multiplePackages` throws `EarthAssetExportError.unsupportedCompactSplit`
+before staging. A partial preparation or a saved subset cannot be exported.
+A completed Allow Gaps or Best Available capture can be exported. Its
+manifest reports coverage of the selected source, exactly as the ordinary
+city does. It does not assert full requested detail or add a policy field.
+
+The same 1–4 job limit, partitioning, mesh order, simplification profiles
+and thumbnail renderer apply. The exporter stages individual EAR1 pages
+privately until it knows the logical manifest and preview. Allow temporary
+space for the uncompressed pages. Assembly consumes those files one at a
+time, storing each independently with LZFSE or verbatim when compression
+does not help. No intermediate `.messearth` package is required. The
+output contains `compact.bin`, numbered packs and `thumbnail.png`.
+
+Progress counts staged models. Before returning, the SDK reopens the
+manifest, thumbnail and packs, validates each decoded page and rechecks
+the preparation. An exclusive rename publishes only the complete result.
+Cancellation and errors discard this attempt's staging. An existing output
+is never overwritten.
 
 ### Export a standalone GLB
 

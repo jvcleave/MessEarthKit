@@ -140,6 +140,13 @@ final class EarthAssetPreviewWriter
 
     func write(name: String, catalog: EarthAssetCatalog, files: EarthAcquisitionFiles) throws
     {
+        let pair = try encode(name: name, catalog: catalog)
+        try files.write(pair.thumbnail, to: EarthAssetPreview.thumbnailName)
+        try files.write(pair.metadata, to: EarthAssetPreview.metadataName)
+    }
+
+    func encode(name: String, catalog: EarthAssetCatalog) throws -> (metadata: Data, thumbnail: Data)
+    {
         try Task.checkCancellation()
         let data = pixels.withUnsafeBytes { Data($0) }
         let png = NSMutableData()
@@ -167,7 +174,6 @@ final class EarthAssetPreviewWriter
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let metadata = try encoder.encode(preview)
         guard metadata.count <= EarthAssetPreview.maximumMetadataBytes else { throw EarthAssetExportError.capacityExceeded }
-        try files.write(png as Data, to: EarthAssetPreview.thumbnailName)
-        try files.write(metadata, to: EarthAssetPreview.metadataName)
+        return (metadata, png as Data)
     }
 }
