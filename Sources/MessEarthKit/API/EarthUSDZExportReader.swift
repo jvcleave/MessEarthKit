@@ -15,6 +15,11 @@ public actor EarthUSDZExportReader
 
     public func read(fileURL: URL) throws -> EarthCapture
     {
+        try delivery(fileURL: fileURL).capture
+    }
+
+    func delivery(fileURL: URL) throws -> (capture: EarthCapture, metadata: EarthUSDZExportMetadata)
+    {
         do
         {
             try Task.checkCancellation()
@@ -53,10 +58,15 @@ public actor EarthUSDZExportReader
                 let parsed = try EarthUSDZAppearanceReader(text: text, geometryName: geometry)
                 let meshNodes = parsed.nodes.keys.filter { $0.hasPrefix("/Model/Geom/Mesh") }
                 guard !meshNodes.isEmpty else { throw EarthUSDZArchiveReader.invalid() }
-                if let buildingMeshCount = metadata.buildingMeshCount
+                let options = metadata.options(for: model)
+                if model == metadata.groundLayer
                 {
-                    let offset = (model - 1) * EarthBuildingBoxes.boxesPerLayer
-                    let count = min(EarthBuildingBoxes.boxesPerLayer, buildingMeshCount - offset)
+                    guard meshNodes.count == 1, parsed.nodes["/Model/Geom/Mesh0"]?.displayName == "Ground" else { throw EarthUSDZArchiveReader.invalid() }
+                }
+                else if let buildingMeshCount = metadata.buildingMeshCount
+                {
+                    let offset = (model - 1) * metadata.layerSize
+                    let count = min(metadata.layerSize, buildingMeshCount - offset)
                     guard meshNodes.count == count else { throw EarthUSDZArchiveReader.invalid() }
                     if metadata.footprintCount != nil
                     {
@@ -65,7 +75,14 @@ public actor EarthUSDZExportReader
                             guard parsed.nodes["/Model/Geom/Mesh\(index)"]?.displayName == "Building Footprint \(offset + index + 1)" else { throw EarthUSDZArchiveReader.invalid() }
                         }
                     }
-                    if let groups = metadata.buildingGroupCount
+                    if metadata.buildingBatches != nil
+                    {
+                        for index in 0 ..< count
+                        {
+                            guard parsed.nodes["/Model/Geom/Mesh\(index)"]?.displayName == "Building Batch \(offset + index + 1)" else { throw EarthUSDZArchiveReader.invalid() }
+                        }
+                    }
+                    else if let groups = metadata.buildingGroupCount
                     {
                         for index in 0 ..< count
                         {
@@ -81,8 +98,12 @@ public actor EarthUSDZExportReader
                 for path in meshNodes
                 {
                     guard let ordinal = Int(path.dropFirst("/Model/Geom/Mesh".count)) else { throw EarthUSDZArchiveReader.invalid() }
-                    let surface = try parsed.surface(mesh: ordinal, options: metadata.options)
-                    if let coverage = metadata.optimization?.buildingCoverage
+                    let surface = try parsed.surface(mesh: ordinal, options: options)
+                    if model == metadata.groundLayer
+                    {
+                        guard (surface.texturePath != nil) == options.includeTextures, surface.material.alphaMode == .opaque else { throw EarthUSDZArchiveReader.invalid() }
+                    }
+                    else if let coverage = metadata.optimization?.buildingCoverage
                     {
                         let material = surface.material
                         let matchesCoverage = coverage.usesMask
@@ -103,7 +124,7 @@ public actor EarthUSDZExportReader
                 appearances[model] = parsed
                 admittedNames.formUnion([geometry, appearance])
             }
-            if let groups = metadata.buildingGroupCount, lastGroup != groups { throw EarthUSDZArchiveReader.invalid() }
+            if metadata.buildingBatches == nil, let groups = metadata.buildingGroupCount, lastGroup != groups { throw EarthUSDZArchiveReader.invalid() }
             admittedNames.formUnion(texturePaths)
             guard Set(archive.members.keys) == admittedNames else { throw EarthUSDZArchiveReader.invalid() }
             var images: [String: (Data, Int, Int, String)] = [:]
@@ -140,14 +161,15 @@ public actor EarthUSDZExportReader
                     {
                         let parts = mesh.path.split(separator: "/")
                         guard parts.count == 4, parts[0] == "World", parts[1].hasPrefix("Model"), parts[2] == "Geom", parts[3].hasPrefix("Mesh"),
-                              let model = Int(parts[1].dropFirst(5)), let ordinal = Int(parts[3].dropFirst(4)), let appearance = appearances[model], seen.insert(mesh.path).inserted
+                              let model = Int(parts[1].dropFirst(5)), let ordinal = Int(parts[3].dropFirst(4)), let appearance = appearances[model], ordinal >= 0, appearance.nodes["/Model/Geom/Mesh\(ordinal)"] != nil, seen.insert(mesh.path).inserted
                         else { throw EarthUSDZArchiveReader.invalid() }
-                        let surface = try appearance.surface(mesh: ordinal, options: metadata.options)
+                        let options = metadata.options(for: model)
+                        let surface = try appearance.surface(mesh: ordinal, options: options)
                         guard mesh.vertexCount >= 3, mesh.vertexCount <= limits.maximumVertices - vertexCount else { throw EarthImportError.limitExceeded("Exported USDZ vertices.") }
                         let positions = try Self.attribute(mesh, name: MDLVertexAttributePosition, components: 3)
-                        let normals = metadata.options.includeNormals ? try Self.attribute(mesh, name: MDLVertexAttributeNormal, components: 3) : nil
-                        let uv = metadata.options.includeTextureCoordinates ? try Self.attribute(mesh, name: MDLVertexAttributeTextureCoordinate, components: 2) : nil
-                        let colors = metadata.options.includeVertexColors ? try Self.attribute(mesh, name: MDLVertexAttributeColor, components: 4) : nil
+                        let normals = options.includeNormals ? try Self.attribute(mesh, name: MDLVertexAttributeNormal, components: 3) : nil
+                        let uv = options.includeTextureCoordinates ? try Self.attribute(mesh, name: MDLVertexAttributeTextureCoordinate, components: 2) : nil
+                        let colors = options.includeVertexColors ? try Self.attribute(mesh, name: MDLVertexAttributeColor, components: 4) : nil
                         var vertices: [EarthVertex] = []
                         vertices.reserveCapacity(mesh.vertexCount)
                         for index in 0 ..< mesh.vertexCount
@@ -161,12 +183,25 @@ public actor EarthUSDZExportReader
                             else { throw EarthUSDZArchiveReader.invalid() }
                             let position = SIMD3(p.x, p.y, p.z)
                             minimum = simd_min(minimum, position); maximum = simd_max(maximum, position)
-                            vertices.append(EarthVertex(position: position, normal: SIMD3(n.x, n.y, n.z), textureCoordinate: metadata.options.includeTextureCoordinates ? SIMD2(coordinate.x, 1 - coordinate.y) : .zero, color: color))
+                            vertices.append(EarthVertex(position: position, normal: SIMD3(n.x, n.y, n.z), textureCoordinate: options.includeTextureCoordinates ? SIMD2(coordinate.x, 1 - coordinate.y) : .zero, color: color))
                         }
                         guard let submeshes = mesh.submeshes as? [MDLSubmesh], submeshes.count == 1, let submesh = submeshes.first,
                               submesh.geometryType == .triangles, submesh.indexCount >= 3, submesh.indexCount.isMultiple(of: 3),
                               indexCount <= limits.maximumVertices * 3, submesh.indexCount <= limits.maximumVertices * 3 - indexCount
                         else { throw EarthImportError.limitExceeded("Exported USDZ triangle indices.") }
+                        if metadata.buildingBoxCount != nil
+                        {
+                            if model == metadata.groundLayer
+                            {
+                                guard mesh.vertexCount == 4, submesh.indexCount == 6 else { throw EarthUSDZArchiveReader.invalid() }
+                            }
+                            else
+                            {
+                                let offset = (model - 1) * metadata.layerSize + ordinal
+                                let count = metadata.buildingBatches?[offset].count ?? 1
+                                guard mesh.vertexCount == count * 24, submesh.indexCount == count * 36 else { throw EarthUSDZArchiveReader.invalid() }
+                            }
+                        }
                         let indexSize: Int
                         switch submesh.indexType { case .uInt8: indexSize = 1; case .uInt16: indexSize = 2; case .uInt32: indexSize = 4; default: throw EarthUSDZArchiveReader.invalid() }
                         guard submesh.indexCount <= submesh.indexBuffer.length / indexSize else { throw EarthUSDZArchiveReader.invalid() }
@@ -192,7 +227,7 @@ public actor EarthUSDZExportReader
                             vertices = try Self.flatVertices(vertices, indices: indices, maximumVertices: limits.maximumVertices - vertexCount)
                             indices = indices.indices.map { UInt32($0) }
                         }
-                        try appearance.validateColors(mesh: ordinal, vertices: vertices, indices: indices, surface: surface, options: metadata.options)
+                        try appearance.validateColors(mesh: ordinal, vertices: vertices, indices: indices, surface: surface, options: options)
                         let source = surface.material
                         let texture: EarthTexture?
                         if let path = surface.texturePath, let image = images[path]
@@ -220,10 +255,10 @@ public actor EarthUSDZExportReader
                 }
                 if metadata.optimization?.usesBuildingBoxes == true
                 {
-                    guard meshes.count == metadata.triangleCount / 12, meshes.allSatisfy({ $0.triangleIndices.count == 36 }) else { throw EarthUSDZArchiveReader.invalid() }
+                    guard vertexCount == metadata.vertexCount else { throw EarthUSDZArchiveReader.invalid() }
                 }
                 guard meshes.count == expectedMeshes, indexCount / 3 == metadata.triangleCount, !meshes.isEmpty else { throw EarthUSDZArchiveReader.invalid() }
-                return EarthCapture(
+                let capture = EarthCapture(
                     name: title,
                     meshes: meshes,
                     materials: materials,
@@ -237,6 +272,7 @@ public actor EarthUSDZExportReader
                     omittedDegenerateTriangleCount: 0,
                     identity: metadata.captureIdentity
                 )
+                return (capture, metadata)
             }
         }
         catch is CancellationError { throw CancellationError() }

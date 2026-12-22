@@ -37,6 +37,7 @@ final class EarthBuildingBake
     private var clock = 0
     private(set) var lowCoverageFaceCount = 0
     private(set) var hasSamples = false
+    private(set) var observedGroundPixels = 0
 
     init(layouts: [EarthBuildingAtlas], staging: URL, coverage: EarthUSDZOptimizationProfile.BuildingCoverage, capacity: Int = 32)
     {
@@ -119,19 +120,19 @@ final class EarthBuildingBake
                     for face in layout.faces where face.normal.y >= 0
                     {
                         let facing = simd_dot(normal, face.normal)
-                        guard (material.isDoubleSided ? abs(facing) : facing) >= 0.30 * length else { continue }
-                        try project(a, b, c, face: face, width: layout.width, target: target, pixels: pixels, material: material)
+                        guard (material.isDoubleSided ? abs(facing) : facing) >= layout.minimumFacing * length else { continue }
+                        try project(a, b, c, face: face, width: layout.width, outwardReach: layout.outwardReach, target: target, pixels: pixels, material: material)
                     }
                 }
             }
         }
     }
 
-    private func project(_ a: EarthVertex, _ b: EarthVertex, _ c: EarthVertex, face: EarthBuildingAtlas.Face, width: Int, target: Canvas, pixels: UnsafeBufferPointer<UInt8>, material: EarthMaterial) throws
+    private func project(_ a: EarthVertex, _ b: EarthVertex, _ c: EarthVertex, face: EarthBuildingAtlas.Face, width: Int, outwardReach: Float, target: Canvas, pixels: UnsafeBufferPointer<UInt8>, material: EarthMaterial) throws
     {
         let p = face.project(a.position), q = face.project(b.position), r = face.project(c.position)
         let low = simd_min(p, simd_min(q, r)), high = simd_max(p, simd_max(q, r))
-        guard high.z >= -face.reach, low.z <= 2 else { return }
+        guard high.z >= -face.reach, low.z <= outwardReach else { return }
         let left = max(0, ceil(low.x - 0.5)), right = min(Float(face.width - 1), floor(high.x - 0.5))
         let top = max(0, ceil(low.y - 0.5)), bottom = min(Float(face.height - 1), floor(high.y - 0.5))
         let ab = q - p, ac = r - p
@@ -150,7 +151,7 @@ final class EarthBuildingBake
                 guard u >= -1e-5, v >= -1e-5, w >= -1e-5 else { continue }
                 let distance = p.z + v * ab.z + w * ac.z
                 let index = (face.y + y) * width + face.x + x
-                guard distance >= -face.reach, distance <= 2, abs(distance) < target.samples[index].distance else { continue }
+                guard distance >= -face.reach, distance <= outwardReach, abs(distance) < target.samples[index].distance else { continue }
                 var color = material.baseColor * (a.color * u + b.color * v + c.color * w)
                 if let texture = material.baseColorTexture
                 {
@@ -207,13 +208,13 @@ final class EarthBuildingBake
         return top * (1 - fy) + bottom * fy
     }
 
-    func texture(id: Int) throws -> EarthTexture
+    func pixels(id: Int) throws -> Data
     {
         try Task.checkCancellation()
         let layout = layouts[id]
         let canvas = try canvas(id)
         defer { live[id] = nil }
-        let pad = EarthBuildingAtlas.gutter
+        let pad = layout.isGround ? 0 : EarthBuildingAtlas.gutter
         var colors = canvas.samples.map { $0.distance.isFinite || !coverage.usesMask ? $0.color : .zero }
         for face in layout.faces where face.normal.y >= 0
         {
@@ -236,6 +237,7 @@ final class EarthBuildingBake
                     if canvas.samples[row + x].distance.isFinite { observed += 1 }
                 }
             }
+            if layout.isGround { observedGroundPixels = observed }
             if observed > 0 { hasSamples = true }
             if observed * 2 < eligible { lowCoverageFaceCount += 1 }
             if coverage != .neutral, observed > 0, observed < face.width * face.height
@@ -248,6 +250,7 @@ final class EarthBuildingBake
                 else
                 { try EarthBuildingMask.apply(to: &colors, face: face, stride: layout.width, fillHoles: coverage == .fillSmallHoles) }
             }
+            if pad == 0 { continue }
             // Extend the finished color and alpha into the island's own gutter.
             for y in -pad ..< face.height + pad
             {
@@ -259,7 +262,13 @@ final class EarthBuildingBake
                 }
             }
         }
-        let bytes = colors.withUnsafeBytes { Data($0) }
+        return colors.withUnsafeBytes { Data($0) }
+    }
+
+    func texture(id: Int) throws -> EarthTexture
+    {
+        let layout = layouts[id]
+        let bytes = try pixels(id: id)
         let png = try EarthTextureRaster.png(pixels: bytes, outputWidth: layout.width, outputHeight: layout.height)
         return EarthTexture(encodedImage: png, mimeType: "image/png", width: layout.width, height: layout.height, wrapS: .clampToEdge, wrapT: .clampToEdge, usesNearestMagnification: false, usesNearestMinification: false, mipmapFilter: .none)
     }

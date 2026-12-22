@@ -25,7 +25,7 @@ struct EarthCompactCity
             if !expanded, try layout.standardLimit(layout.entries) != nil { throw EarthAssetExportError.capacityExceeded }
             let manifest = try layout.manifest(layout.entries, expanded: expanded)
             let output = EarthAcquisitionFiles(directoryURL: staging)
-            let digest = try assemble(
+            let digest = try Self.assemble(
                 manifest: manifest,
                 name: destination.deletingPathExtension().lastPathComponent,
                 source: pages,
@@ -36,7 +36,7 @@ struct EarthCompactCity
         }
     }
 
-    private func assemble(
+    static func assemble(
         manifest: Data,
         name: String,
         source: EarthAcquisitionFiles,

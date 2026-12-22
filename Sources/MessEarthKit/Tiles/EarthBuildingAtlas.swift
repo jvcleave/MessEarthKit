@@ -38,6 +38,27 @@ struct EarthBuildingAtlas
 
     private let outline: EarthFootprint?
 
+    private(set) var isGround = false
+
+    /// One top-down island covering the entire rotated capture. Ground
+    /// occupies its own image, so the edges do not need atlas padding.
+    init(ground face: Face)
+    {
+        isGround = true
+        outline = nil
+        width = face.width
+        height = face.height
+        faces = [face]
+        let radius = (abs(face.right) * face.meters.x + abs(face.down) * face.meters.y) * 0.5
+        minimum = face.center - radius - face.normal * face.reach
+        maximum = face.center + radius + face.normal * Self.groundRise
+    }
+
+    /// Stay below the 13 m building cutoff when projecting onto a flat street.
+    private static let groundRise: Float = 12
+    var outwardReach: Float { isGround ? Self.groundRise : 2 }
+    var minimumFacing: Float { isGround ? 0.7 : 0.3 }
+
     // Pack wall strips into rows, reserving the last row for both caps.
     // Shrink the common texel density for long or intricate perimeters.
     init(_ footprint: EarthFootprint)

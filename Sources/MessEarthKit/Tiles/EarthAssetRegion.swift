@@ -190,7 +190,7 @@ struct EarthAssetRegion
 
     /// Partition source texels into non-overlapping boxes in top-left row order.
     /// The explicit overview profile averages encoded bytes, including odd edges.
-    private static func overviewImage(
+    static func overviewImage(
         _ pixels: Data,
         width: Int,
         height: Int,

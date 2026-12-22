@@ -5,6 +5,31 @@ import MessEarthKit
 do
 {
     let option = CommandLine.arguments.dropFirst().first
+    if option == "--building-delivery"
+    {
+        let arguments = CommandLine.arguments
+        let ground: EarthBuildingGround
+        let usage = EarthImportError.invalidContent("Expected baked-boxes.usdz new-folder [--ground-solid RRGGBB | --ground-textured prepared-folder long-edge gray|extend]")
+        switch arguments.count
+        {
+            case 4: ground = .none
+            case 6 where arguments[4] == "--ground-solid":
+                let hex = arguments[5]
+                guard hex.count == 6, hex.allSatisfy(\.isHexDigit), let rgb = UInt32(hex, radix: 16) else { throw usage }
+                ground = .solid(sRGB: rgb)
+            case 8 where arguments[4] == "--ground-textured":
+                guard let side = Int(arguments[6]), ["gray", "extend"].contains(arguments[7]) else { throw usage }
+                ground = .textured(prepared: URL(fileURLWithPath: arguments[5], isDirectory: true), longEdge: side, extendNearest: arguments[7] == "extend")
+            default: throw usage
+        }
+        let batches = try await EarthBuildingDelivery().write(
+            source: URL(fileURLWithPath: arguments[2]),
+            destination: URL(fileURLWithPath: arguments[3], isDirectory: true),
+            ground: ground
+        )
+        print("Published batched USDZ, Earth and Compact with \(batches) building \(batches == 1 ? "region" : "regions").")
+        exit(0)
+    }
     if option == "--export-earth-compact"
     {
         let arguments = CommandLine.arguments

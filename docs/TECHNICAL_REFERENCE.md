@@ -750,6 +750,124 @@ An outline with n corners across all rings and h holes uses 6n vertices
 and 4(n − 1 + h) triangles. The reader verifies the profile, labels,
 layer counts and geometry counts. Older readers may reject these profiles.
 
+### Organization and ground in USDZ
+
+For any Building Boxes or Stepped Buildings appearance, pass
+`buildingSettings` after `identity` in `EarthUSDZExporter.preflight`.
+Omitting it preserves individual meshes, no plane and version 2 metadata.
+
+```swift
+let settings = EarthUSDZBuildingSettings(
+    spatialBatches: true,
+    ground: .textured(longEdge: 2048, extendNearest: true)
+)
+```
+
+Spatial batches keep stacks together and remap UVs into regional sheets
+up to 2048 × 2048. Each mesh is one batch, with up to 16 batches per layer.
+Batching trades individual selection for fewer meshes and materials.
+Each box still uses 24 vertices and 12 triangles. Grouping and ground
+choices use version 4 metadata. `buildingSettings` records the choices.
+For batches, `buildingBatches` lists the one-based box and group IDs in
+triangle order per mesh. Use `buildingBoxCount` to count boxes.
+Older SDK readers may reject version 4 files.
+
+Ground can be `.none`, `.solid(sRGB: 0x303742)` or a texture with a
+long edge of 256, 512, 1024, 2048 or 4096 pixels. A separate final layer
+adds a single upward-facing Ground mesh with two triangles. Its rectangle
+follows the request rotation and the fitted street height. Building
+channels and mask choices are independent of ground. The texture samples
+upward-facing surfaces near street level during the same checked pass.
+Gaps use light gray or the closest sampled color. The projection may show
+low roofs or stretched colors. A complete lack of samples fails the export.
+
+### Compare building deliveries offline
+
+The experimental integration probe accepts an existing, complete SDK
+version 2 USDZ of Building Boxes or Stepped Buildings baked with Light Gray or
+Extend Nearest Pixel. Give it a new folder in an existing writable
+directory. Keep the input unchanged during the run.
+
+```sh
+swift run --arch arm64 --scratch-path "$HOME/Library/Developer/Xcode/DerivedData/MessEarthKit/swiftpm" \
+  MessEarthKitIntegrationProbe --building-delivery Buildings.usdz Comparison
+```
+
+The probe publishes these files together after validation.
+
+- `Comparison.usdz` has one mesh per spatial region. Its shared atlases
+  are cropped to their used extent within 2,048 px. Each tile contains
+  the original box image with its baked gutters. The new UVs address
+  the same pixels. The experimental archive uses `messEarthBuildingIndex`
+  in the root layer instead of the SDK's individual mesh schema. Use a
+  standard USDZ viewer. `EarthUSDZExportReader` accepts the original.
+- `Comparison.messearth` and `Comparison.messearthcompact` contain the
+  same v4 city. They keep geometry fixed at all four levels. Native uses
+  512 px sheets with replicated tile borders. Overview, Distant and
+  Medium average the native pixels to 64, 128 and 256 px respectively.
+  City materials are opaque and unlit. Fine details may blend at a distance.
+- `building-index.json` preserves source metadata and the mapping from
+  each spatial region to its source boxes and groups. This is also the
+  payload of the Base64 USDZ marker. Region IDs start at 1 and correspond
+  to USDZ mesh ordinals starting at 0. For each region, `usdz` lists
+  boxes in triangle order and `city` lists the same boxes by one-based
+  page mesh ID. Each entry spans 12 triangles and records its top-left
+  pixel offset at full resolution. Keep this file with the packages if
+  individual box identification matters.
+
+This experiment admits up to 512 MiB of source data and 1 GiB of decoded
+input textures. Padding can increase memory use. A whole building must
+fit one region. Each region must fit one USDZ atlas, up to 48 city sheets
+and the city page byte limits. The probe uses temporary files and hard
+links in the destination parent. It fails if the output already exists,
+a stack cannot fit, or the input uses cutouts or another unsupported profile.
+
+#### Optional ground for the comparison probe
+
+Omit ground flags to keep the buildings alone. The following examples
+write separate output folders using the same source box export. Run
+them with the integration probe built above.
+
+```sh
+scratch="$HOME/Library/Developer/Xcode/DerivedData/MessEarthKit/swiftpm"
+swift run --arch arm64 --scratch-path "$scratch" MessEarthKitIntegrationProbe \
+  --building-delivery Buildings.usdz Charcoal --ground-solid 303742
+swift run --arch arm64 --scratch-path "$scratch" MessEarthKitIntegrationProbe \
+  --building-delivery Buildings.usdz Streets --ground-textured Prepared 4096 extend
+```
+
+- `--ground-solid RRGGBB` accepts a six-digit sRGB hex color. Only the
+  building USDZ is required.
+- `--ground-textured prepared-folder long-edge gray|extend` reads the
+  matching complete prepared collection offline, one model at a time.
+  The long edge accepts 256 through 4,096 pixels and preserves the
+  selection aspect ratio up to rounding. Use `gray` for light gray gaps
+  or `extend` to copy the nearest observed pixel into each gap. A
+  mismatched source or an entirely unobserved plane fails the export.
+
+Both modes place an opaque, unlit surface at the estimated street
+elevation across the original rotated selection. The sampled version
+projects surfaces with at least 0.7 upward facing cosine and elevations
+from 8 m below to 12 m above street level. For double-sided surfaces
+the test uses the absolute cosine. The closest surface to street level
+wins. This heuristic can show low roofs, vegetation, bridge decks and
+aerial imagery embedded in source textures. The surface stays flat.
+An observed texel indicates a projected sample, not a verified road.
+
+The USDZ adds one named **Ground** mesh and material after the building
+batches. Its four vertices and two triangles do not affect the building
+index. Both city encodings use separate, matching ground regions. Large
+images split into tiles with at most 1,024 pixels per side before adding
+a 16-pixel filtering border from adjacent samples. A single tile needs
+no border. All levels keep the same placement and geometry.
+
+With ground enabled the embedded index and `building-index.json` use
+version 2. The `ground` record holds the style, zero-based USDZ mesh
+ordinal, city region IDs and pixel dimensions. Solid ground records
+the packed sRGB integer and zero dimensions. Textured ground records
+the observed pixel count before filling. The unchanged `source` fields
+describe the original building delivery. Ground disabled retains version 1.
+
 ### Convert a delivered static GLB
 
 Call `EarthStaticGLBUSDZConverter.write(_:name:destination:)` on an import

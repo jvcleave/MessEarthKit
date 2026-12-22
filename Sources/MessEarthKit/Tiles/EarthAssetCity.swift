@@ -62,7 +62,7 @@ struct EarthAssetCity
                 if split { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false) }
                 let manifest = try layout.manifest(group, expanded: delivery != nil)
                 let catalog = try EarthAssetCatalog(manifestData: manifest)
-                try assemble(catalog, manifest: manifest, name: name, source: files, output: EarthAcquisitionFiles(directoryURL: folder))
+                try Self.assemble(catalog, manifest: manifest, name: name, source: files, output: EarthAcquisitionFiles(directoryURL: folder))
                 parts.append(.init(folder: name, manifestSHA256: catalog.sha256, bounds: catalog.bounds, regionCount: group.count))
             }
             if split
@@ -126,7 +126,7 @@ struct EarthAssetCity
         return destinationURL
     }
 
-    private func assemble(
+    static func assemble(
         _ catalog: EarthAssetCatalog,
         manifest: Data,
         name: String,

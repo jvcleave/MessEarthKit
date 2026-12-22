@@ -1,4 +1,5 @@
 import Foundation
+import MessEarthAssetKit
 @testable import MessEarthKit
 import simd
 import Testing
@@ -507,4 +508,139 @@ func extrudedFootprintsCloseConcaveAndCourtyardRoofs(courtyard: Bool) throws
     let result = try field.fit(extruded: true)
     #expect(result.footprints.map(\.roof).sorted() == [80, 95])
     #expect(result.footprints.allSatisfy { $0.points.allSatisfy { abs($0.x) >= 15 } })
+}
+
+@Test func buildingDeliveryMergesBoxesAndPreservesTheSameCityInBothPackages() async throws
+{
+    let parent = try preparationParent()
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 2048, depthMeters: 2048)
+    let transform = simd_double4x4(columns: (SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(1, 0, 0, 0), SIMD4(6378137, 0, 0, 1)))
+    let raw = try preparationArchive(parent: parent, count: 1, sourceOverride: roofGridGLB(count: 3), transformOverride: transform, requestOverride: request)
+    let profile = try EarthPreparationProfile()
+    let collection = try await EarthModelPreparer().prepare(archive: raw, directoryURL: parent.appendingPathComponent("prepared"), profile: profile)
+    let identity = try EarthCaptureIdentity(locationName: "Grid", request: raw.request, detailName: "Standard")
+    let exporter = EarthUSDZExporter()
+    let style = EarthUSDZOptimizationProfile.extendedSteppedBuildings
+    let options = try #require(style.buildingOptions)
+    let plan = try await exporter.preflight(collection: collection, destination: profile, options: options, optimization: style, identity: identity)
+    let file = parent.appendingPathComponent("grid.usdz")
+    _ = try await exporter.export(plan: plan, fileURL: file)
+    let original = try await EarthUSDZExportReader().read(fileURL: file)
+    try #require(original.meshes.count == 3)
+    let output = parent.appendingPathComponent("Grid", isDirectory: true)
+    let delivery = EarthBuildingDelivery()
+    let count = try await delivery.write(source: file, destination: output)
+    #expect(count == 1)
+    let combined = output.appendingPathComponent("Grid.usdz")
+    let archive = try EarthUSDZArchiveReader(combined, maximumBytes: 1024 * 1024)
+    #expect(archive.members.keys.filter { $0.hasSuffix(".png") }.count == 1)
+    #expect(try await exporter.metadata(fileURL: combined) == nil)
+    let reference = output.appendingPathComponent("Grid.messearth")
+    let compact = try checkCompactCity(output.appendingPathComponent("Grid.messearthcompact"), reference: reference)
+    let catalog = compact.city
+    #expect(catalog.bounds.minimum == original.bounds.minimum && catalog.bounds.maximum == original.bounds.maximum)
+    #expect(catalog.manifest.attributions == original.attributions)
+    let slice = try catalog.slice(1, level: .native)
+    let pack = try Data(contentsOf: reference.appendingPathComponent(catalog.packs[slice.pack].name))
+    let page = try catalog.decode(pack[slice.range], regionID: 1, refinement: .native)
+    try #require(page.draws.count == 1)
+    #expect(page.draws[0].indices.count == original.triangleCount * 3 * 4)
+    await #expect(throws: EarthPreparationError.self) { try await delivery.write(source: file, destination: output) }
+
+    let grounded = parent.appendingPathComponent("Streets")
+    _ = try await delivery.write(
+        source: file,
+        destination: grounded,
+        ground: .textured(prepared: collection.directoryURL, longEdge: 256, extendNearest: true)
+    )
+    let withGround = try checkCompactCity(grounded.appendingPathComponent("Streets.messearthcompact"), reference: grounded.appendingPathComponent("Streets.messearth"))
+    #expect(withGround.city.manifest.regions.count == 2)
+    let floor = try withGround.city.region(2)
+    #expect(floor.bounds.minimum == SIMD3<Float>(-1024, 0, -1024))
+    #expect(floor.bounds.maximum == SIMD3<Float>(1024, 0, 1024))
+    let originalDetail = try catalog.region(1).detail
+    #expect(try withGround.city.region(1).detail.sha256 == originalDetail.sha256)
+    let combinedGround = try EarthUSDZArchiveReader(grounded.appendingPathComponent("Streets.usdz"), maximumBytes: 1024 * 1024)
+    let layer = try combinedGround.data("model1.usda", maximumBytes: 1024 * 1024)
+    #expect(String(decoding: layer, as: UTF8.self).contains("displayName = \"Ground\""))
+}
+
+@Test(arguments: [false, true])
+func groundProjectionKeepsRotatedStreetColorsAndExcludesRoofs(extend: Bool) throws
+{
+    let parent = try preparationParent()
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 8, depthMeters: 4, rotationDegrees: 90)
+    let face = try EarthBuildingGroundPlane.projection(request: request, elevation: -19, side: 8)
+    let bake = EarthBuildingBake(layouts: [.init(ground: face)], staging: parent, coverage: extend ? .extendNearest : .neutral)
+    func paint(_ x: ClosedRange<Float>, _ z: ClosedRange<Float>, _ elevation: Float, _ color: SIMD4<Float>) throws
+    {
+        let material = EarthMaterial(name: "Street", baseColor: color, baseColorTexture: nil, metallic: 0, roughness: 1, isUnlit: true, isDoubleSided: false, alphaMode: .opaque, alphaCutoff: 0.5)
+        try bake.consume(surface(x, z, height: elevation), material: material)
+    }
+    // At 90 degrees, north is image left and east is image top.
+    try paint(0 ... 2, -4 ... -2, -19, SIMD4(1, 0, 0, 1))
+    try paint(-2 ... 0, 2 ... 4, -18, SIMD4(0, 1, 0, 1))
+    try paint(-2 ... 2, -4 ... 4, -6, SIMD4(0, 0, 1, 1))
+    let image = try bake.texture(id: 0)
+    #expect(image.width == 8 && image.height == 4)
+    #expect(bake.observedGroundPixels == 8)
+    let pixels = try image.decodedRGBA8()
+    func pixel(_ x: Int, _ y: Int) -> [UInt8]
+    {
+        let start = 4 * (y * image.width + x)
+        return Array(pixels[start ..< start + 4])
+    }
+    #expect(pixel(0, 0) == [255, 0, 0, 255])
+    #expect(pixel(7, 3) == [0, 255, 0, 255])
+    #expect(pixel(3, 0) == (extend ? [255, 0, 0, 255] : [215, 219, 223, 255]))
+    #expect(pixel(4, 3) == (extend ? [0, 255, 0, 255] : [215, 219, 223, 255]))
+}
+
+@Test func buildingSettingsReopenIndividualAndBatchedGround() async throws
+{
+    let parent = try preparationParent()
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 2048, depthMeters: 2048)
+    let transform = simd_double4x4(columns: (SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(1, 0, 0, 0), SIMD4(6378137, 0, 0, 1)))
+    let raw = try preparationArchive(parent: parent, count: 1, sourceOverride: roofGridGLB(count: 3), transformOverride: transform, requestOverride: request)
+    let profile = try EarthPreparationProfile()
+    let collection = try await EarthModelPreparer().prepare(archive: raw, directoryURL: parent.appendingPathComponent("prepared"), profile: profile)
+    let identity = try EarthCaptureIdentity(locationName: "Grid", request: raw.request, detailName: "Standard")
+    let exporter = EarthUSDZExporter()
+    let cases: [(EarthUSDZOptimizationProfile, EarthUSDZBuildingSettings)] = [
+        (.extendedSteppedBuildings, .init(spatialBatches: true, ground: .textured(longEdge: 256, extendNearest: true))),
+        (.buildingBoxes, .init(ground: .solid(sRGB: 0xFF0000))),
+        (.transparentBuildingBoxes, .init(spatialBatches: true)),
+        (.buildingBoxes, .init(spatialBatches: true, ground: .textured(longEdge: 256, extendNearest: false))),
+    ]
+    for (index, pair) in cases.enumerated()
+    {
+        let (style, settings) = pair
+        let options = try #require(style.buildingOptions)
+        let plan = try await exporter.preflight(collection: collection, destination: profile, options: options, optimization: style, identity: identity, buildingSettings: settings)
+        let file = parent.appendingPathComponent("grid-\(index).usdz")
+        _ = try await exporter.export(plan: plan, fileURL: file)
+        let metadata = try #require(try await exporter.metadata(fileURL: file))
+        #expect(metadata.buildingSettings == settings)
+        #expect(metadata.buildingBoxCount == 3)
+        let result = try await EarthUSDZExportReader().read(fileURL: file)
+        let boxes = result.meshes.filter { $0.name != "Ground" }
+        #expect(boxes.count == (settings.spatialBatches ? 1 : 3))
+        if settings.spatialBatches { #expect(metadata.buildingBatches?.first?.map(\.box).sorted() == [1, 2, 3]) }
+        if settings.ground != .none
+        {
+            let ground = try #require(result.meshes.first { $0.name == "Ground" })
+            #expect(result.triangleCount == 38)
+            let material = result.materials[ground.materialIndex]
+            if case .solid = settings.ground { #expect(material.baseColor == SIMD4<Float>(1, 0, 0, 1)) }
+            else { #expect(material.baseColorTexture?.width == 256) }
+        }
+        else
+        {
+            #expect(result.triangleCount == 36)
+            #expect(result.materials.first?.alphaMode == .mask)
+        }
+    }
 }
