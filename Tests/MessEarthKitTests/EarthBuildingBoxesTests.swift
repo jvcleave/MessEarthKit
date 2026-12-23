@@ -610,6 +610,8 @@ func groundProjectionKeepsRotatedStreetColorsAndExcludesRoofs(extend: Bool) thro
     let identity = try EarthCaptureIdentity(locationName: "Grid", request: raw.request, detailName: "Standard")
     let exporter = EarthUSDZExporter()
     let cases: [(EarthUSDZOptimizationProfile, EarthUSDZBuildingSettings)] = [
+        (.steppedBuildings, .init(spatialBatches: true, ground: .textured(longEdge: 256, extendNearest: true), wireframe: .init(widthCentimeters: 50, sRGB: 0xFF8800))),
+        (.buildingBoxes, .init(ground: .solid(sRGB: 0xFF0000), wireframe: .init())),
         (.extendedSteppedBuildings, .init(spatialBatches: true, ground: .textured(longEdge: 256, extendNearest: true))),
         (.buildingBoxes, .init(ground: .solid(sRGB: 0xFF0000))),
         (.transparentBuildingBoxes, .init(spatialBatches: true)),
@@ -632,7 +634,20 @@ func groundProjectionKeepsRotatedStreetColorsAndExcludesRoofs(extend: Bool) thro
         if settings.ground != .none
         {
             let ground = try #require(result.meshes.first { $0.name == "Ground" })
-            #expect(result.triangleCount == 38)
+            if let wire = settings.wireframe
+            {
+                #expect(metadata.formatVersion == 5)
+                #expect(result.triangleCount == 434)
+                #expect(metadata.vertexCount == 868)
+                for box in boxes
+                {
+                    let frame = result.materials[box.materialIndex]
+                    #expect(!frame.isUnlit && frame.baseColor == wire.material.baseColor)
+                    #expect(frame.baseColorTexture == nil && box.materialIndex != ground.materialIndex)
+                }
+            }
+            else { #expect(result.triangleCount == 38) }
+            #expect(result.materials[ground.materialIndex].isUnlit == (settings.wireframe == nil))
             let material = result.materials[ground.materialIndex]
             if case .solid = settings.ground { #expect(material.baseColor == SIMD4<Float>(1, 0, 0, 1)) }
             else { #expect(material.baseColorTexture?.width == 256) }
@@ -643,4 +658,25 @@ func groundProjectionKeepsRotatedStreetColorsAndExcludesRoofs(extend: Bool) thro
             #expect(result.materials.first?.alphaMode == .mask)
         }
     }
+}
+
+@Test func rotatedWireframeIsClosedAndOpenThroughTheCenter() throws
+{
+    let box = EarthBuildingBoxes.Box(center: SIMD3(-24, 20, 133), axis: SIMD3(0.6, 0, 0.8), halfSize: SIMD3(4, 10, 3))
+    let mesh = try EarthBuildingWireframe.mesh(id: 0, name: "Frame", indices: [0], boxes: [box], style: .init())
+    var edges: [[SIMD3<Float>]: Int] = [:]
+    var volume: Float = 0
+    for i in stride(from: 0, to: mesh.triangleIndices.count, by: 3)
+    {
+        let vertices = mesh.triangleIndices[i ..< i + 3].map { mesh.vertices[Int($0)] }
+        let points = vertices.map { $0.position - box.center }
+        let cross = simd_cross(points[1] - points[0], points[2] - points[0])
+        #expect(simd_dot(simd_normalize(cross), vertices[0].normal) > 0.999)
+        volume += simd_dot(points[0], cross) / 6
+        for j in 0 ..< 3 { edges[[points[j], points[(j + 1) % 3]], default: 0] += 1 }
+    }
+    #expect(edges.allSatisfy { pair, count in count == 1 && edges[Array(pair.reversed())] == 1 })
+    // Four beams per axis, with the eight corner cubes counted only once.
+    let expected: Float = 4 * (8 + 20 + 6) * 0.25 * 0.25 - 16 * 0.25 * 0.25 * 0.25
+    #expect(abs(volume - expected) < 0.001)
 }

@@ -672,7 +672,7 @@ Baking holds up to 32 depth and color buffers in memory, paging others
 to the temporary export directory. Allow up to 2 MiB per spilled box
 in addition to the staged output.
 
-All building profiles write version 2 metadata. Source selections,
+Individual solid boxes without ground use version 2 metadata. Source selections,
 origin and attribution describe the entire input. The plan stores fitted
 dimensions, orientation and placement. During writing, the worker expands up
 to 4,096 boxes per output layer, numbered consecutively from model 1 in a
@@ -766,7 +766,7 @@ let settings = EarthUSDZBuildingSettings(
 Spatial batches keep stacks together and remap UVs into regional sheets
 up to 2048 × 2048. Each mesh is one batch, with up to 16 batches per layer.
 Batching trades individual selection for fewer meshes and materials.
-Each box still uses 24 vertices and 12 triangles. Grouping and ground
+Each solid box uses 24 vertices and 12 triangles. Its grouping and ground
 choices use version 4 metadata. `buildingSettings` records the choices.
 For batches, `buildingBatches` lists the one-based box and group IDs in
 triangle order per mesh. Use `buildingBoxCount` to count boxes.
@@ -780,6 +780,34 @@ channels and mask choices are independent of ground. The texture samples
 upward-facing surfaces near street level during the same checked pass.
 Gaps use light gray or the closest sampled color. The projection may show
 low roofs or stretched colors. A complete lack of samples fails the export.
+
+### Lit wireframe USDZ
+
+Use the plain `.buildingBoxes` or `.steppedBuildings` profile with its
+`buildingOptions` and pass these settings to preflight.
+
+```swift
+let settings = EarthUSDZBuildingSettings(
+    spatialBatches: true,
+    ground: .solid(sRGB: 0x303742),
+    wireframe: .init(widthCentimeters: 25, sRGB: 0xFFFFFF)
+)
+```
+
+The optional wireframe replaces the six panels of each box with twelve
+joined square beams. Width is 5–200 cm, limited to one third of the
+shortest box side to leave openings. Beams sit inside the fitted bounds.
+Each tier keeps its own edges, including shared boundaries. The frame
+uses an opaque lit material with flat normals, no UVs and no images.
+Optional solid or textured ground uses its own lit material. Other
+building appearances retain their previous lighting. The viewer controls
+lights, shadows and any replacement materials.
+
+Version 5 records the width and sRGB color, with 288 vertices and 144
+triangles per box. The optional ground adds four vertices and two
+triangles. Batch references follow the same box order as version 4.
+Older readers may reject version 5. Allow for the increased geometry
+when setting import limits.
 
 ### Compare building deliveries offline
 

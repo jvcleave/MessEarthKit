@@ -101,7 +101,12 @@ public actor EarthUSDZExportReader
                     let surface = try parsed.surface(mesh: ordinal, options: options)
                     if model == metadata.groundLayer
                     {
-                        guard (surface.texturePath != nil) == options.includeTextures, surface.material.alphaMode == .opaque else { throw EarthUSDZArchiveReader.invalid() }
+                        guard (surface.texturePath != nil) == options.includeTextures, surface.material.alphaMode == .opaque, surface.material.isUnlit == (metadata.buildingSettings?.wireframe == nil) else { throw EarthUSDZArchiveReader.invalid() }
+                    }
+                    else if let wireframe = metadata.buildingSettings?.wireframe
+                    {
+                        guard surface.texturePath == nil, !surface.material.isUnlit, surface.material.alphaMode == .opaque,
+                              surface.material.baseColor == wireframe.material.baseColor else { throw EarthUSDZArchiveReader.invalid() }
                     }
                     else if let coverage = metadata.optimization?.buildingCoverage
                     {
@@ -199,7 +204,8 @@ public actor EarthUSDZExportReader
                             {
                                 let offset = (model - 1) * metadata.layerSize + ordinal
                                 let count = metadata.buildingBatches?[offset].count ?? 1
-                                guard mesh.vertexCount == count * 24, submesh.indexCount == count * 36 else { throw EarthUSDZArchiveReader.invalid() }
+                                let triangles = count * metadata.trianglesPerBox
+                                guard mesh.vertexCount == triangles * 2, submesh.indexCount == triangles * 3 else { throw EarthUSDZArchiveReader.invalid() }
                             }
                         }
                         let indexSize: Int

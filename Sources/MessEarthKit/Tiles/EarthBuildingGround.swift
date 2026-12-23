@@ -183,21 +183,15 @@ struct EarthBuildingGroundPlane: Sendable
         Self.surface(face: face, rgb: record.sRGB, texture: texture, id: id, low: low, high: high, border: border)
     }
 
-    static func surface(face: EarthBuildingAtlas.Face, rgb: UInt32?, texture: EarthTexture?, id: Int = 1, low: SIMD2<Float> = .zero, high: SIMD2<Float> = SIMD2(repeating: 1), border: Int = 0) -> Surface
+    static func surface(face: EarthBuildingAtlas.Face, rgb: UInt32?, texture: EarthTexture?, lit: Bool = false, id: Int = 1, low: SIMD2<Float> = .zero, high: SIMD2<Float> = SIMD2(repeating: 1), border: Int = 0) -> Surface
     {
-        func linear(_ byte: UInt32) -> Float
-        {
-            let c = Float(byte & 255) / 255
-            return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
-        }
-        let rgb = rgb ?? 0xFFFFFF
         let material = EarthMaterial(
             name: "Ground",
-            baseColor: SIMD4(linear(rgb >> 16), linear(rgb >> 8), linear(rgb), 1),
+            baseColor: EarthUSDZBuildingSettings.linearColor(rgb ?? 0xFFFFFF),
             baseColorTexture: texture,
             metallic: 0,
             roughness: 1,
-            isUnlit: true,
+            isUnlit: !lit,
             isDoubleSided: false,
             alphaMode: .opaque,
             alphaCutoff: 0.5

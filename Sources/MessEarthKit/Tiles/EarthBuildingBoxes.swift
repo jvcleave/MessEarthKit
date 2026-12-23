@@ -586,6 +586,11 @@ final class EarthBuildingBoxes
             return abs(simd_dot(delta, axis)) < half.x - 0.001 && abs(simd_dot(delta, across)) < half.z - 0.001
         }
 
+        func name(id: Int) -> String
+        {
+            groupID.map { "Building \($0) - Box \(id + 1)" } ?? "Building Box \(id + 1)"
+        }
+
         func mesh(id: Int, atlas: EarthBuildingAtlas? = nil) -> EarthMesh
         {
             let up = SIMD3<Float>(0, 1, 0)
@@ -609,8 +614,7 @@ final class EarthBuildingBoxes
                     indices += [start, start + 1, start + 2, start, start + 2, start + 3]
                 }
             }
-            let name = groupID.map { "Building \($0) - Box \(id + 1)" } ?? "Building Box \(id + 1)"
-            return EarthMesh(id: id, name: name, vertices: vertices, triangleIndices: indices, materialIndex: 0)
+            return EarthMesh(id: id, name: name(id: id), vertices: vertices, triangleIndices: indices, materialIndex: 0)
         }
     }
 }
