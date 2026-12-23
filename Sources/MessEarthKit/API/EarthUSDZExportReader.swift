@@ -59,6 +59,10 @@ public actor EarthUSDZExportReader
                 let meshNodes = parsed.nodes.keys.filter { $0.hasPrefix("/Model/Geom/Mesh") }
                 guard !meshNodes.isEmpty else { throw EarthUSDZArchiveReader.invalid() }
                 let options = metadata.options(for: model)
+                if metadata.voxelCount != nil
+                {
+                    guard meshNodes.count == 1, parsed.nodes["/Model/Geom/Mesh0"]?.displayName == "Voxel Grid \(model)" else { throw EarthUSDZArchiveReader.invalid() }
+                }
                 if model == metadata.groundLayer
                 {
                     guard meshNodes.count == 1, parsed.nodes["/Model/Geom/Mesh0"]?.displayName == "Ground" else { throw EarthUSDZArchiveReader.invalid() }
@@ -99,6 +103,10 @@ public actor EarthUSDZExportReader
                 {
                     guard let ordinal = Int(path.dropFirst("/Model/Geom/Mesh".count)) else { throw EarthUSDZArchiveReader.invalid() }
                     let surface = try parsed.surface(mesh: ordinal, options: options)
+                    if metadata.voxelCount != nil
+                    {
+                        guard (surface.texturePath != nil) == options.includeTextures, !surface.material.isUnlit, surface.material.alphaMode == .opaque else { throw EarthUSDZArchiveReader.invalid() }
+                    }
                     if model == metadata.groundLayer
                     {
                         guard (surface.texturePath != nil) == options.includeTextures, surface.material.alphaMode == .opaque, surface.material.isUnlit == (metadata.buildingSettings?.wireframe == nil) else { throw EarthUSDZArchiveReader.invalid() }
@@ -194,6 +202,12 @@ public actor EarthUSDZExportReader
                               submesh.geometryType == .triangles, submesh.indexCount >= 3, submesh.indexCount.isMultiple(of: 3),
                               indexCount <= limits.maximumVertices * 3, submesh.indexCount <= limits.maximumVertices * 3 - indexCount
                         else { throw EarthImportError.limitExceeded("Exported USDZ triangle indices.") }
+                        if let voxelCount = metadata.voxelCount
+                        {
+                            let count = min(EarthVoxelSurface.batch, voxelCount - (model - 1) * EarthVoxelSurface.batch)
+                            guard mesh.vertexCount.isMultiple(of: 4), (count ... count * 6).contains(mesh.vertexCount / 4),
+                                  submesh.indexCount == mesh.vertexCount / 4 * 6 else { throw EarthUSDZArchiveReader.invalid() }
+                        }
                         if metadata.buildingBoxCount != nil
                         {
                             if model == metadata.groundLayer
@@ -259,7 +273,7 @@ public actor EarthUSDZExportReader
                         return n >= 3 && mesh.vertices.count.isMultiple(of: 6) && mesh.triangleIndices.count.isMultiple(of: 12) && holes >= 0 && holes + 1 <= n / 3
                     }) else { throw EarthUSDZArchiveReader.invalid() }
                 }
-                if metadata.optimization?.usesBuildingBoxes == true
+                if metadata.optimization?.usesBuildingBoxes == true || metadata.voxelCount != nil
                 {
                     guard vertexCount == metadata.vertexCount else { throw EarthUSDZArchiveReader.invalid() }
                 }

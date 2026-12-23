@@ -13,6 +13,8 @@ public struct EarthUSDZExportPlan: Sendable
     public var buildingBoxCount: Int? { optimization?.usesBuildingBoxes == true ? buildings?.count : nil }
     public var footprintCount: Int? { optimization?.usesExtrudedFootprints == true ? buildings?.count : nil }
     public let buildingSettings: EarthUSDZBuildingSettings?
+    public var voxelCount: Int? { voxels?.cells.count }
+    let voxels: EarthVoxelSurface?
     let sheets: [EarthBuildingPacking.Sheet]?
     let groundFace: EarthBuildingAtlas.Face?
     let buildings: EarthBuildingBoxes.Result?
@@ -63,6 +65,8 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
     public let incompleteBoxCount: Int?
     /// Number of roof or wall faces with less than half their texels observed.
     public let lowCoverageFaceCount: Int?
+    /// Number of cells with at least one exposed face.
+    public internal(set) var voxelCount: Int?
     public internal(set) var buildingSettings: EarthUSDZBuildingSettings?
     public internal(set) var buildingBatches: [[EarthUSDZBoxReference]]?
 
@@ -82,6 +86,7 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
 
     var layerIDs: [Int]
     {
+        if let voxelCount { return Array(1 ... (1 + (voxelCount - 1) / EarthVoxelSurface.batch)) }
         guard let buildingMeshCount else { return selectedModels }
         return Array(1 ... (groundLayer ?? (1 + (buildingMeshCount - 1) / layerSize)))
     }
@@ -158,8 +163,17 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
                   vertexCount == triangleCount * 2
             else { throw EarthUSDZExportError.sourceChanged }
         }
+        else if let grid = optimization?.voxelGrid
+        {
+            guard formatVersion == 7, captureIdentity != nil, preparationComplete, coversEntireSource, maximumErrorMeters == 0,
+                  glbDestinationProfile == nil, buildingGroundMeters == nil, incompleteBoxCount == nil,
+                  options == grid.options, let voxelCount, voxelCount > 0, (voxelCount - 1) / EarthVoxelSurface.batch < (Int(UInt16.max) - 2) / (options.includeTextures ? 3 : 2),
+                  triangleCount.isMultiple(of: 2), (voxelCount ... voxelCount * 6).contains(triangleCount / 2),
+                  vertexCount.isMultiple(of: 4), vertexCount / 2 == triangleCount else { throw EarthUSDZExportError.sourceChanged }
+        }
         else if formatVersion != 1 || buildingGroundMeters != nil || incompleteBoxCount != nil
         { throw EarthUSDZExportError.sourceChanged }
+        guard (voxelCount != nil) == (optimization?.voxelGrid != nil) else { throw EarthUSDZExportError.sourceChanged }
         if optimization?.usesSteppedBuildings == true
         {
             guard let buildingGroupCount, buildingGroupCount > 0, buildingGroupCount <= triangleCount / trianglesPerBox
@@ -223,6 +237,15 @@ public actor EarthUSDZExporter
             guard identity.request.center == snapshot.geographicOrigin else { throw EarthUSDZExportError.sourceChanged }
         }
         var issues = EarthGLBExporter.requirementIssues(estimate, profile: destination)
+        var voxelGrid: EarthVoxelGrid?
+        if let grid = optimization?.voxelGrid
+        {
+            guard options == grid.options, let identity else { throw EarthUSDZExportError.invalidOptions }
+            guard count == snapshot.modelCount, snapshot.state == .ready, snapshot.coversEntireSource
+            else
+            { throw EarthUSDZExportError.requirements(["Voxel Grid requires all models from a complete preparation."]) }
+            if issues.isEmpty { voxelGrid = try EarthVoxelGrid(request: identity.request, settings: grid) }
+        }
         var sampler: EarthBuildingBoxes?
         if optimization?.usesBuildingGeometry == true
         {
@@ -248,7 +271,15 @@ public actor EarthUSDZExporter
                     {
                         for mesh in capture.meshes { try sampler?.consume(mesh) }
                     }
-                    if options.includeTextures, sampler == nil
+                    if let voxelGrid
+                    {
+                        for mesh in capture.meshes
+                        {
+                            guard capture.materials.indices.contains(mesh.materialIndex) else { throw EarthUSDZExportError.sourceChanged }
+                            try voxelGrid.consume(mesh, material: capture.materials[mesh.materialIndex])
+                        }
+                    }
+                    if options.includeTextures, sampler == nil, voxelGrid == nil
                     {
                         for image in capture.materials.compactMap(\.baseColorTexture)
                             where image.usesNearestMagnification || image.usesNearestMinification || image.mipmapFilter == .nearest
@@ -268,6 +299,13 @@ public actor EarthUSDZExporter
                 offset += page.count
             }
             guard models.count == count else { throw EarthUSDZExportError.sourceChanged }
+        }
+        let voxels = try voxelGrid?.finish()
+        if let voxels
+        {
+            let members = 1 + voxels.layerCount * (options.includeTextures ? 3 : 2)
+            guard members < Int(UInt16.max) else { throw EarthUSDZExportError.requirements(["Too many voxel layers for USDZ. Choose larger voxels."]) }
+            issues += try EarthGLBExporter.requirementIssues(voxels.estimate(), profile: destination)
         }
         let buildings = try sampler?.fit(stepped: optimization?.usesSteppedBuildings == true, extruded: optimization?.usesExtrudedFootprints == true)
         var sheets: [EarthBuildingPacking.Sheet]?
@@ -316,7 +354,7 @@ public actor EarthUSDZExporter
             issues += EarthGLBExporter.requirementIssues(output, profile: destination)
         }
         let source = EarthUSDZExportSelection(selectedModelCount: count, estimate: estimate, coversEntireSource: snapshot.coversEntireSource && count == snapshot.modelCount, options: options, issues: Array(Set(issues)).sorted(), collection: snapshot, models: models)
-        return EarthUSDZExportPlan(optimization: optimization, buildingSettings: buildingSettings, sheets: sheets, groundFace: groundFace, buildings: buildings, identity: identity, source: source)
+        return EarthUSDZExportPlan(optimization: optimization, buildingSettings: buildingSettings, voxels: voxels, sheets: sheets, groundFace: groundFace, buildings: buildings, identity: identity, source: source)
     }
 
     /// Metadata inspection only. Caller owns file authorization; geometry/images
@@ -407,6 +445,7 @@ public actor EarthUSDZExporter
                     {
                         sourceVertices = try EarthCaptureGeometryEstimate.sum(sourceVertices, mesh.vertices.count)
                         sourceTriangles = try EarthCaptureGeometryEstimate.sum(sourceTriangles, mesh.triangleIndices.count / 3)
+                        if plan.voxels != nil { continue }
                         if plan.buildings != nil
                         {
                             if bake != nil || groundBake != nil
@@ -429,19 +468,39 @@ public actor EarthUSDZExporter
                         }
                         else { meshes.append(mesh) }
                     }
-                    if plan.buildings != nil { return }
+                    if plan.buildings != nil || plan.voxels != nil { return }
                     let count = try EarthUSDZGeometry.write(meshes, options: plan.options, fileURL: geometry)
                     vertices = try EarthCaptureGeometryEstimate.sum(vertices, count)
                     for mesh in meshes { triangles = try EarthCaptureGeometryEstimate.sum(triangles, mesh.triangleIndices.count / 3) }
                     try EarthUSDZShading.write(meshes: meshes, materials: capture.materials, geometryName: geometry.lastPathComponent, options: plan.options, optimization: plan.optimization, fileURL: appearance, staging: staging, textures: &textures)
                 }
                 attributions.formUnion(capture.attributions)
-                if plan.buildings == nil
+                if plan.buildings == nil, plan.voxels == nil
                 {
                     payloads.append((geometry.lastPathComponent, geometry))
                     payloads.append((appearance.lastPathComponent, appearance))
                 }
                 progress(EarthGLBExportProgress(phase: .writing, completedModels: ordinal + 1, totalModels: plan.selectedModelCount))
+            }
+            if let voxels = plan.voxels
+            {
+                for layer in 0 ..< voxels.layerCount
+                {
+                    try Task.checkCancellation()
+                    let stem = "model" + String(layer + 1)
+                    let geometry = staging.appendingPathComponent(stem + ".usdc")
+                    let appearance = staging.appendingPathComponent(stem + ".usda")
+                    try autoreleasepool
+                    {
+                        let (mesh, material) = try voxels.layer(layer)
+                        let count = try EarthUSDZGeometry.write([mesh], options: plan.options, fileURL: geometry)
+                        vertices = try EarthCaptureGeometryEstimate.sum(vertices, count)
+                        triangles += mesh.triangleIndices.count / 3
+                        try EarthUSDZShading.write(meshes: [mesh], materials: [material], geometryName: geometry.lastPathComponent, preserveGLBAttributes: true, options: plan.options, optimization: nil, fileURL: appearance, staging: staging, textures: &textures)
+                    }
+                    payloads.append((geometry.lastPathComponent, geometry))
+                    payloads.append((appearance.lastPathComponent, appearance))
+                }
             }
             if let buildings = plan.buildings
             {
@@ -519,7 +578,7 @@ public actor EarthUSDZExporter
                 triangles = (plan.buildingSettings?.wireframe == nil ? buildings.triangleCount : buildings.count * EarthBuildingWireframe.trianglesPerBox) + (plan.groundFace == nil ? 0 : 2)
             }
             var metadata = EarthUSDZExportMetadata(
-                formatVersion: plan.buildingSettings?.wireframe != nil ? 6 : plan.buildingSettings != nil ? 4 : plan.buildings == nil ? 1 : (plan.footprintCount == nil ? 2 : 3),
+                formatVersion: plan.voxels != nil ? 7 : plan.buildingSettings?.wireframe != nil ? 6 : plan.buildingSettings != nil ? 4 : plan.buildings == nil ? 1 : (plan.footprintCount == nil ? 2 : 3),
                 sourceIdentifier: current.sourceIdentifier,
                 geographicOrigin: current.geographicOrigin,
                 captureIdentity: plan.identity,
@@ -543,6 +602,7 @@ public actor EarthUSDZExporter
                 incompleteBoxCount: plan.footprintCount == nil ? plan.buildings?.incomplete : nil,
                 lowCoverageFaceCount: bake?.lowCoverageFaceCount
             )
+            metadata.voxelCount = plan.voxelCount
             metadata.buildingSettings = plan.buildingSettings
             if plan.buildingSettings?.wireframe != nil, let buildings = plan.buildings
             {

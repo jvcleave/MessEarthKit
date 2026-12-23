@@ -684,3 +684,60 @@ func groundProjectionKeepsRotatedStreetColorsAndExcludesRoofs(extend: Bool) thro
     let expected: Float = 4 * (8 + 20 + 6) * 0.25 * 0.25 - 16 * 0.25 * 0.25 * 0.25
     #expect(abs(volume - expected) < 0.001)
 }
+
+@Test func voxelGridPreservesVerticalFacesAndCullsSharedWalls() throws
+{
+    let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 4, depthMeters: 2, rotationDegrees: 90)
+    let grid = try EarthVoxelGrid(request: request, settings: .init(size: .two))
+    let vertices = [SIMD3<Float>(0, 0, -4), SIMD3(0, 2, -4), SIMD3(0, 2, 4), SIMD3(0, 0, 4)].map
+    {
+        EarthVertex(position: $0, normal: SIMD3(1, 0, 0), textureCoordinate: .zero, color: SIMD4(1, 0, 0, 1))
+    }
+    let wall = EarthMesh(id: 0, name: "Wall", vertices: vertices, triangleIndices: [0, 1, 2, 0, 2, 3], materialIndex: 0)
+    try grid.consume(wall, material: EarthBuildingBoxes.material)
+    try grid.consume(wall, material: EarthBuildingBoxes.material)
+    let result = try grid.finish()
+    #expect(result.cells.count == 2)
+    #expect(result.faces == 10)
+    let (mesh, material) = try result.layer(0)
+    let pixels = try #require(try material.baseColorTexture?.decodedRGBA8())
+    #expect(pixels[0] > 150 && pixels[1] == 0 && pixels[2] == 0)
+    for i in stride(from: 0, to: mesh.triangleIndices.count, by: 3)
+    {
+        let p = mesh.triangleIndices[i ... i + 2].map { mesh.vertices[Int($0)] }
+        let normal = simd_cross(p[1].position - p[0].position, p[2].position - p[0].position)
+        #expect(simd_dot(normal, p[0].normal) > 3.99)
+        #expect(abs(p[0].position.z) <= 2.001)
+    }
+}
+
+@Test func voxelGridReopensColoredAndClayUSDZ() async throws
+{
+    let parent = try preparationParent()
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 2048, depthMeters: 2048)
+    let transform = simd_double4x4(columns: (SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(1, 0, 0, 0), SIMD4(6378137, 0, 0, 1)))
+    let raw = try preparationArchive(parent: parent, count: 1, sourceOverride: roofGridGLB(count: 3), transformOverride: transform, requestOverride: request)
+    let profile = try EarthPreparationProfile()
+    let collection = try await EarthModelPreparer().prepare(archive: raw, directoryURL: parent.appendingPathComponent("prepared"), profile: profile)
+    let identity = try EarthCaptureIdentity(locationName: "Grid", request: raw.request, detailName: "Standard")
+    let exporter = EarthUSDZExporter()
+    var counts = Set<Int>()
+    for appearance in [EarthVoxelGridSettings.Appearance.sampledColors, .clay]
+    {
+        let grid = EarthVoxelGridSettings(size: .four, appearance: appearance)
+        let plan = try await exporter.preflight(collection: collection, destination: profile, options: grid.options, optimization: .init(voxelGrid: grid), identity: identity)
+        let file = parent.appendingPathComponent(appearance.rawValue + ".usdz")
+        _ = try await exporter.export(plan: plan, fileURL: file)
+        let metadata = try #require(try await exporter.metadata(fileURL: file))
+        #expect(metadata.optimization?.voxelGrid == grid && metadata.voxelCount == plan.voxelCount)
+        #expect(metadata.buildingBoxCount == nil && metadata.formatVersion == 7)
+        let reopened = try await EarthUSDZExportReader().read(fileURL: file)
+        #expect(reopened.materials.allSatisfy { !$0.isUnlit && ($0.baseColorTexture != nil) == (appearance == .sampledColors) })
+        counts.insert(reopened.triangleCount)
+        var invalid = metadata
+        invalid.voxelCount = -1
+        #expect(throws: EarthUSDZExportError.self) { try invalid.validate() }
+    }
+    #expect(counts.count == 1)
+}

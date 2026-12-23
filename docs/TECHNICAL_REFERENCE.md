@@ -817,6 +817,43 @@ viewers can use the baked surfaces directly. Version 5 has no records.
 Older SDK readers may reject version 6. Allow for the increased geometry
 when setting import limits.
 
+### Voxel Grid USDZ
+
+Use a complete prepared capture with its matching identity. Both styles
+produce lit surfaces. Choose `.clay` to omit the color textures.
+
+```swift
+let grid = EarthVoxelGridSettings(size: .four, appearance: .sampledColors)
+let exporter = EarthUSDZExporter()
+let plan = try await exporter.preflight(
+    collection: collection, destination: destination, options: grid.options,
+    optimization: .init(voxelGrid: grid), identity: identity)
+let result = try await exporter.export(plan: plan, fileURL: output)
+```
+
+Cell edges measure 1, 2, 4, 8 or 16 meters. Whole cells are centered in
+the requested rectangle and follow its rotation. A narrow remainder
+at each edge is omitted. Vertical steps start at local zero. Intersect
+triangles with cells across prepared model boundaries and remove faces
+between touching cells. This samples the surface and leaves unseen
+interiors empty. Walls, trees and terrain participate. Separate objects
+may merge within a cell. There is no building detection or ground plane.
+
+Sampled Colors averages surface samples in linear light by clipped area.
+Each visible cell maps to one texel on a 128 × 128 PNG. Clay uses a
+single warm matte color. Masked surfaces use the sampled alpha cutoff.
+Blended source materials are unsupported. Version 7 metadata retains
+`optimization.voxelGrid` and `voxelCount` (cells with exposed faces).
+Each layer contains one mesh for up to 16,384 such cells. The optimization
+error field does not measure the displacement introduced by voxelization.
+Older readers may reject this version.
+
+Finer cells increase face count, working memory and archive size. The
+sparse grid estimates 256 bytes per occupied cell and budgets one eighth
+of physical memory. Larger selections can also reach the selected
+destination limits or ZIP32 capacity. Increase cell size or reduce the
+selection if preflight fails.
+
 ### Compare building deliveries offline
 
 The experimental integration probe accepts an existing, complete SDK

@@ -89,6 +89,17 @@ public struct EarthUSDZOptimizationProfile: Codable, Equatable, Sendable
         case extendedBuildingBoxesV1, transparentBuildingBoxesV1, transparentBuildingBoxesFillingSmallHolesV1
     }
 
+    public let voxelGrid: EarthVoxelGridSettings?
+
+    public init(voxelGrid: EarthVoxelGridSettings)
+    {
+        self.voxelGrid = voxelGrid
+        geometry = nil
+        triangleFraction = 1
+        maximumErrorMeters = 0
+        maximumTextureDimension = nil
+    }
+
     private let geometry: Geometry?
     public let triangleFraction: Float
     public let maximumErrorMeters: Float
@@ -96,6 +107,7 @@ public struct EarthUSDZOptimizationProfile: Codable, Equatable, Sendable
 
     private init(geometry: Geometry)
     {
+        voxelGrid = nil
         self.geometry = geometry
         triangleFraction = 1
         maximumErrorMeters = 0
@@ -108,17 +120,23 @@ public struct EarthUSDZOptimizationProfile: Codable, Equatable, Sendable
               maximumErrorMeters.isFinite, maximumErrorMeters >= 0,
               maximumTextureDimension == nil || (1 ... 16384).contains(maximumTextureDimension!)
         else { throw EarthUSDZExportError.invalidOptions }
+        voxelGrid = nil
         geometry = nil
         self.triangleFraction = triangleFraction
         self.maximumErrorMeters = maximumErrorMeters
         self.maximumTextureDimension = maximumTextureDimension
     }
 
-    private enum CodingKeys: String, CodingKey { case triangleFraction, maximumErrorMeters, maximumTextureDimension, geometry }
+    private enum CodingKeys: String, CodingKey { case triangleFraction, maximumErrorMeters, maximumTextureDimension, geometry, voxelGrid }
 
     public func encode(to encoder: any Encoder) throws
     {
         var value = encoder.container(keyedBy: CodingKeys.self)
+        if let voxelGrid
+        {
+            try value.encode(voxelGrid, forKey: .voxelGrid)
+            return
+        }
         if let geometry
         {
             try value.encode(geometry, forKey: .geometry)
@@ -132,6 +150,12 @@ public struct EarthUSDZOptimizationProfile: Codable, Equatable, Sendable
     public init(from decoder: any Decoder) throws
     {
         let value = try decoder.container(keyedBy: CodingKeys.self)
+        if value.contains(.voxelGrid)
+        {
+            guard value.allKeys.count == 1 else { throw EarthUSDZExportError.invalidOptions }
+            self.init(voxelGrid: try value.decode(EarthVoxelGridSettings.self, forKey: .voxelGrid))
+            return
+        }
         if value.contains(.geometry)
         {
             guard value.allKeys.count == 1 else { throw EarthUSDZExportError.invalidOptions }

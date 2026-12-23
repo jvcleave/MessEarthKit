@@ -172,14 +172,14 @@ final class EarthBuildingBake
         return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)
     }
 
-    private static func encode(_ value: Float) -> UInt8
+    static func encode(_ value: Float) -> UInt8
     {
         let x = min(1, max(0, value))
         let encoded = x <= 0.0031308 ? 12.92 * x : 1.055 * pow(x, 1 / 2.4) - 0.055
         return UInt8(clamping: Int((encoded * 255).rounded()))
     }
 
-    private static func sample(_ image: EarthTexture, uv: SIMD2<Float>, pixels: UnsafeBufferPointer<UInt8>) -> SIMD4<Float>
+    static func sample(_ image: EarthTexture, uv: SIMD2<Float>, pixels: UnsafeBufferPointer<UInt8>) -> SIMD4<Float>
     {
         func coordinate(_ t: Float, _ extent: Int, _ wrap: EarthTextureWrap) -> Float
         {
