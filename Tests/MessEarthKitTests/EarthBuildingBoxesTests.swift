@@ -428,7 +428,9 @@ func buildingBoxesKeepOpenSilhouettesAndRepairOnlyEnclosedPinholes(repair: Bool)
     let result = try field.fit(stepped: true)
     let middle = result.boxes.filter { $0.center.y - $0.halfSize.y == 40 }
     try #require(middle.count == 3)
-    #expect(middle.reduce(Float(0)) { $0 + $1.area } == 48 * 48 - 2 * 16 * 16)
+    let cornerArea: Float = 16 * 16
+    let expectedArea: Float = 48 * 48 - 2 * cornerArea
+    #expect(middle.reduce(Float(0)) { $0 + $1.area } == expectedArea)
     for (i, box) in middle.enumerated()
     {
         #expect(box.center.y + box.halfSize.y == 75)
@@ -681,7 +683,9 @@ func groundProjectionKeepsRotatedStreetColorsAndExcludesRoofs(extend: Bool) thro
     }
     #expect(edges.allSatisfy { pair, count in count == 1 && edges[Array(pair.reversed())] == 1 })
     // Four beams per axis, with the eight corner cubes counted only once.
-    let expected: Float = 4 * (8 + 20 + 6) * 0.25 * 0.25 - 16 * 0.25 * 0.25 * 0.25
+    let beamWidth: Float = 0.25
+    let beamVolume = Float(4 * (8 + 20 + 6)) * beamWidth * beamWidth
+    let expected = beamVolume - 16 * beamWidth * beamWidth * beamWidth
     #expect(abs(volume - expected) < 0.001)
 }
 

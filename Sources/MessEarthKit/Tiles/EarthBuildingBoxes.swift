@@ -604,9 +604,14 @@ final class EarthBuildingBoxes
                 {
                     let normal = axes[i] * sign
                     let face = center + normal * halfSize[i]
-                    let along = axes[u] * halfSize[u], across = axes[v] * (halfSize[v] * sign)
+                    let along = axes[u] * halfSize[u]
+                    let signedExtent: Float = halfSize[v] * sign
+                    let across = axes[v] * signedExtent
+                    let left = face - along
+                    let right = face + along
+                    let corners: [SIMD3<Float>] = [left - across, right - across, right + across, left + across]
                     let start = UInt32(vertices.count)
-                    for p in [face - along - across, face + along - across, face + along + across, face - along + across]
+                    for p in corners
                     {
                         let uv = atlas?.uv(face: Int(start) / 4, position: p) ?? .zero
                         vertices.append(EarthVertex(position: p, normal: normal, textureCoordinate: uv, color: SIMD4(repeating: 1)))

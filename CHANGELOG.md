@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 1.8.0
+
+- Export sparse surface voxel grids to USDZ with sampled colors or clay.
+- Export lit wireframes for Building Boxes and Stepped Buildings. Fitted
+  box transforms let compatible viewers adjust beam width after import.
+- Batch nearby buildings in USDZ and optionally include a separate ground
+  plane with its own shading.
+
+- Fixed Xcode 26.3 compilation errors in Building Boxes mesh generation
+  and its tests. Exported geometry and vertex order are unchanged.
 
 - Added [Extruded Footprints USDZ](docs/TECHNICAL_REFERENCE.md#extruded-footprints)
   with concave roof silhouettes, courtyard openings, per-wall UVs and all
