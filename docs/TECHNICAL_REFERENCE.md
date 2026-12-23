@@ -1379,6 +1379,11 @@ below 4 GiB and the archive supports at most 65,534 members. Binary geometry and
 optional offline reductions provide size savings, which depend on the source;
 varying appearance primvars remain text and textures often dominate file size.
 
+On macOS 15, Model I/O can omit the vertex color attribute when reopening
+USD geometry. Set `includeVertexColors` to `false` for USDZ exports on that
+system, or choose GLB to retain vertex colors. The SDK checks requested
+channels during export and rejects a missing attribute.
+
 The standard USD Preview Surface graph represents source metallic/roughness,
 base factor, supported vertex tint, opacity/mask, sidedness and source images.
 Unlit surfaces use zero diffuse/specular plus emissive color. USD bottom-left

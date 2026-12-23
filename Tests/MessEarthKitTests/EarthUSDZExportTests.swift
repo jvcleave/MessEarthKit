@@ -6,6 +6,15 @@ import ModelIO
 import simd
 import Testing
 
+// On macOS 15 Model I/O can omit the color attribute when reopening USD.
+func nativeUSDZTestOptions(_ requested: EarthExportOptions) -> EarthExportOptions
+{
+    if #available(macOS 26, *) { return requested }
+    var options = requested
+    options.includeVertexColors = false
+    return options
+}
+
 @Test func staticConversionClassifiesOversizedInputBeforeParsing() throws
 {
     let destination = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".usdz")
@@ -48,7 +57,7 @@ import Testing
     let collection = try await EarthModelPreparer().prepare(archive: raw, directoryURL: parent.appendingPathComponent("prepared"), profile: profile)
     let exporter = EarthUSDZExporter()
     let identity = try EarthCaptureIdentity(locationName: "Export fixture", request: raw.request, detailName: "standard")
-    let plan = try await exporter.preflight(collection: collection, destination: EarthPreparationProfile(), options: .untextured, identity: identity)
+    let plan = try await exporter.preflight(collection: collection, destination: EarthPreparationProfile(), options: nativeUSDZTestOptions(.untextured), identity: identity)
     #expect(plan.canExport)
     let first = try await collection.importModel(id: 1)
     let before = EarthGLBExporter.fingerprint(first)
@@ -57,7 +66,7 @@ import Testing
     #expect(result.byteCount == (try Data(contentsOf: result.fileURL)).count)
     let info = try #require(await exporter.metadata(fileURL: result.fileURL))
     #expect(info.geographicOrigin == raw.request.center && info.captureIdentity == identity)
-    #expect(info.options == .untextured && info.optimization == nil)
+    #expect(info.options == nativeUSDZTestOptions(.untextured) && info.optimization == nil)
     #expect(try EarthGLBExporter.fingerprint(await collection.importModel(id: 1)) == before)
     try inspectUSDZ(result.fileURL)
     let asset = MDLAsset(url: result.fileURL)
@@ -219,23 +228,25 @@ private func inspectUSDZ(_ url: URL) throws
     let profile = try EarthPreparationProfile()
     let collection = try await EarthModelPreparer().prepare(archive: raw, directoryURL: parent.appendingPathComponent("prepared"), profile: profile)
     let exporter = EarthUSDZExporter()
-    for options in [EarthExportOptions.full, .untextured, .minimal]
+    for requested in [EarthExportOptions.full, .untextured, .minimal]
     {
+        let options = nativeUSDZTestOptions(requested)
         let plan = try await exporter.preflight(collection: collection, destination: profile, options: options)
         #expect(plan.canExport)
-        let url = parent.appendingPathComponent(options == .full ? "appearance.usdz" : options == .untextured ? "untextured.usdz" : "geometry.usdz")
+        let url = parent.appendingPathComponent(requested == .full ? "appearance.usdz" : requested == .untextured ? "untextured.usdz" : "geometry.usdz")
         let result = try await exporter.export(plan: plan, fileURL: url)
         #expect(result.triangleCount == 2)
         try inspectUSDZ(url)
         let decoded = try await EarthUSDZExportReader().read(fileURL: url)
         #expect(decoded.triangleCount == 2)
-        if options == .full
+        if requested == .full
         {
             let restored = try #require(decoded.materials.first)
             #expect(restored.isUnlit && restored.alphaMode == .blend && restored.baseColor == material.baseColor)
             #expect(restored.baseColorTexture?.encodedImage == material.baseColorTexture?.encodedImage)
             #expect(restored.baseColorTexture?.wrapS == .repeatTexture && restored.baseColorTexture?.wrapT == .mirroredRepeat)
-            #expect(decoded.meshes.allSatisfy { $0.vertices.allSatisfy { $0.color == SIMD4<Float>(0.25, 0.5, 0.5, 0.75) } })
+            let expectedColor = options.includeVertexColors ? SIMD4<Float>(0.25, 0.5, 0.5, 0.75) : SIMD4(repeating: 1)
+            #expect(decoded.meshes.allSatisfy { $0.vertices.allSatisfy { $0.color == expectedColor } })
             #expect(Set(decoded.meshes.flatMap { $0.vertices.map(\.textureCoordinate) }) == Set(mesh.vertices.map(\.textureCoordinate)))
         }
         if options == .full, let destination = ProcessInfo.processInfo.environment["MESS_USDZ_FIXTURE_OUTPUT"]
@@ -274,10 +285,10 @@ func optimizationGrid(size: Int, vertical: Bool = false) -> ([EarthVertex], [UIn
     let profile = try EarthPreparationProfile(maximumPlacementsPerModel: 1)
     let collection = try await EarthModelPreparer().prepare(archive: raw, directoryURL: parent.appendingPathComponent("prepared"), profile: profile)
     let exporter = EarthUSDZExporter()
-    let plan = try await exporter.preflight(collection: collection, destination: profile, options: .untextured)
+    let plan = try await exporter.preflight(collection: collection, destination: profile, options: nativeUSDZTestOptions(.untextured))
     let original = try await exporter.export(plan: plan, fileURL: parent.appendingPathComponent("regular.usdz"))
     let optimization = try EarthUSDZOptimizationProfile(triangleFraction: 0.5, maximumErrorMeters: 0.1)
-    let optimizedPlan = try await exporter.preflight(collection: collection, destination: profile, options: .untextured, optimization: optimization)
+    let optimizedPlan = try await exporter.preflight(collection: collection, destination: profile, options: nativeUSDZTestOptions(.untextured), optimization: optimization)
     let optimized = try await exporter.export(plan: optimizedPlan, fileURL: parent.appendingPathComponent("optimized.usdz"))
     #expect(optimized.triangleCount < original.triangleCount && optimized.byteCount < original.byteCount)
     #expect(optimized.maximumErrorMeters <= optimization.maximumErrorMeters)
@@ -332,15 +343,18 @@ private func usdzTextureBytes(_ url: URL) throws -> Data
         if sampling == .nearestClamp
         {
             #expect(plan.canExport == false && plan.issues.contains { $0.contains("Nearest") })
-            let withoutPixels = try await exporter.preflight(collection: collection, destination: profile, options: .untextured)
+            let withoutPixels = try await exporter.preflight(collection: collection, destination: profile, options: nativeUSDZTestOptions(.untextured))
             #expect(withoutPixels.canExport)
             continue
         }
         let varying = try await exporter.preflight(collection: collection, destination: profile)
         #expect(!varying.canExport && varying.issues.contains { $0.contains("varying vertex colors") })
-        let colorOnly = try await exporter.preflight(collection: collection, destination: profile, options: .untextured)
-        let colorDelivery = try await exporter.export(plan: colorOnly, fileURL: directory.appendingPathComponent("varying-color.usdz"))
-        try inspectUSDZ(colorDelivery.fileURL)
+        if #available(macOS 26, *)
+        {
+            let colorOnly = try await exporter.preflight(collection: collection, destination: profile, options: .untextured)
+            let colorDelivery = try await exporter.export(plan: colorOnly, fileURL: directory.appendingPathComponent("varying-color.usdz"))
+            try inspectUSDZ(colorDelivery.fileURL)
+        }
         let before = try EarthGLBExporter.fingerprint(await collection.importModel(id: 1))
         let regular = try await exporter.export(plan: plan, fileURL: directory.appendingPathComponent("regular.usdz"))
         #expect(try usdzTextureBytes(regular.fileURL) == material.baseColorTexture?.encodedImage)
@@ -363,11 +377,12 @@ private func usdzTextureBytes(_ url: URL) throws -> Data
     let raw = try preparationArchive(parent: parent, count: 2)
     let collection = try await EarthModelPreparer().prepare(archive: raw, directoryURL: parent.appendingPathComponent("prepared"), profile: EarthPreparationProfile(maximumPlacementsPerModel: 1))
     let exporter = EarthUSDZExporter()
-    for options in [EarthExportOptions.untextured, .minimal, .full]
+    for requested in [EarthExportOptions.untextured, .minimal, .full]
     {
+        let options = nativeUSDZTestOptions(requested)
         let plan = try await exporter.preflight(collection: collection, destination: EarthPreparationProfile(), options: options)
         if !plan.canExport { continue } // The authored input uses nearest filtering.
-        let target = parent.appendingPathComponent("\(options == .minimal ? "minimal" : options == .full ? "full" : "untextured").usdz")
+        let target = parent.appendingPathComponent("\(options == .minimal ? "minimal" : requested == .full ? "full" : "untextured").usdz")
         let result = try await exporter.export(plan: plan, fileURL: target)
         let bytes = try Data(contentsOf: target)
         let restored = try await EarthUSDZExportReader().read(fileURL: target)
@@ -398,7 +413,7 @@ private func usdzTextureBytes(_ url: URL) throws -> Data
     let raw = try preparationArchive(parent: parent, count: 1, sourceOverride: source, transformOverride: placement)
     let collection = try await EarthModelPreparer().prepare(archive: raw, directoryURL: parent.appendingPathComponent("prepared"), profile: EarthPreparationProfile())
     let exporter = EarthUSDZExporter()
-    let options = EarthExportOptions(includeNormals: false, includeTextures: false)
+    let options = nativeUSDZTestOptions(EarthExportOptions(includeNormals: false, includeTextures: false))
     let plan = try await exporter.preflight(collection: collection, destination: EarthPreparationProfile(), options: options)
     let result = try await exporter.export(plan: plan, fileURL: parent.appendingPathComponent("omitted-normals.usdz"))
     let bytes = try Data(contentsOf: result.fileURL)
@@ -409,7 +424,7 @@ private func usdzTextureBytes(_ url: URL) throws -> Data
     for (corner, index) in mesh.triangleIndices.enumerated()
     {
         let actual = mesh.vertices[Int(index)], expected = vertices[Int(indices[corner])]
-        #expect(actual.position == expected.position && actual.color == expected.color)
+        #expect(actual.position == expected.position && actual.color == (options.includeVertexColors ? expected.color : SIMD4(repeating: 1)))
         #expect(simd_distance(actual.textureCoordinate, expected.textureCoordinate) < 0.00001)
         #expect(simd_distance(actual.normal, expectedNormals[corner / 3]) < 0.00001)
     }
@@ -425,7 +440,7 @@ private func usdzTextureBytes(_ url: URL) throws -> Data
     let raw = try preparationArchive(parent: parent, count: 1)
     let collection = try await EarthModelPreparer().prepare(archive: raw, directoryURL: parent.appendingPathComponent("prepared"), profile: EarthPreparationProfile())
     let exporter = EarthUSDZExporter()
-    let plan = try await exporter.preflight(collection: collection, destination: EarthPreparationProfile(), options: .untextured)
+    let plan = try await exporter.preflight(collection: collection, destination: EarthPreparationProfile(), options: nativeUSDZTestOptions(.untextured))
     let original = try await exporter.export(plan: plan, fileURL: parent.appendingPathComponent("original.usdz"))
     let bytes = try Data(contentsOf: original.fileURL)
     await #expect(throws: EarthImportError.self) { try await EarthUSDZExportReader(limits: EarthImportLimits(maximumSourceBytes: 10)).read(fileURL: original.fileURL) }

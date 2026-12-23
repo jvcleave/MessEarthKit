@@ -2,6 +2,9 @@
 
 ## 1.8.0
 
+- On macOS 15, disable vertex colors for USDZ exports because Model I/O
+  can omit them on readback. Use GLB when vertex colors are required.
+
 - Export sparse surface voxel grids to USDZ with sampled colors or clay.
 - Export lit wireframes for Building Boxes and Stepped Buildings. Fitted
   box transforms let compatible viewers adjust beam width after import.

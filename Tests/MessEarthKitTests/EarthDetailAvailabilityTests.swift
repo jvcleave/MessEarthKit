@@ -159,7 +159,7 @@ func partialSourceKeepsPolicyThroughReopenAndExtraction(_ policy: EarthDetailPol
     let imported = try await EarthCaptureImporter(limits: profile.importLimits).importFile(fileURL: result)
     #expect(imported.triangleCount == count * 14 && imported.geographicOrigin == request.center)
     let usdz = EarthUSDZExporter()
-    let usdzPlan = try await usdz.preflight(collection: prepared, destination: EarthPreparationProfile(), options: .untextured, identity: identity)
+    let usdzPlan = try await usdz.preflight(collection: prepared, destination: EarthPreparationProfile(), options: nativeUSDZTestOptions(.untextured), identity: identity)
     let package = try await usdz.export(plan: usdzPlan, fileURL: parent.appendingPathComponent("model.usdz"))
     #expect(try await usdz.metadata(fileURL: package.fileURL)?.captureIdentity == identity)
     let city = try await EarthAssetExporter().exportCity(collection: prepared, directoryURL: parent.appendingPathComponent("Area.messearth"))
