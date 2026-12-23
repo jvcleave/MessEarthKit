@@ -13,9 +13,9 @@ final class EarthVoxelGrid
     }
 
     private let settings: EarthVoxelGridSettings
-    private let axes: simd_double3x3
-    private let extent: SIMD3<Double>
-    private var accumulated: [Key: SIMD4<Double>] = [:]
+    let axes: simd_double3x3
+    let extent: SIMD3<Double>
+    private(set) var accumulated: [Key: SIMD4<Double>] = [:]
     private var splits = 0
     // Account for the hash table, sorted output and growth during rehash.
     private let capacity = Int(ProcessInfo.processInfo.physicalMemory / 8 / 256)

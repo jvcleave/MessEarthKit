@@ -30,6 +30,24 @@ do
         print("Published batched USDZ, Earth and Compact with \(batches) building \(batches == 1 ? "region" : "regions").")
         exit(0)
     }
+    if option == "--export-voxel-city"
+    {
+        let arguments = CommandLine.arguments
+        guard arguments.count == 7, let meters = Int(arguments[4]), let size = EarthVoxelGridSettings.Size(rawValue: meters),
+              let appearance = EarthVoxelGridSettings.Appearance(rawValue: arguments[5])
+        else { throw EarthImportError.invalidContent("Expected source-folder prepared-folder 1|2|4|8|16 sampledColors|clay new.messearthcompact|new.messearth") }
+        let source = try await EarthSourceArchive.open(directoryURL: URL(fileURLWithPath: arguments[2], isDirectory: true))
+        let collection = try await EarthPreparedCollection.open(directoryURL: URL(fileURLWithPath: arguments[3], isDirectory: true))
+        guard try await collection.matchesSource(source) else { throw EarthPreparationError.sourceChanged }
+        _ = try await EarthAssetExporter().exportVoxelCity(
+            collection: collection,
+            request: source.request,
+            settings: EarthVoxelGridSettings(size: size, appearance: appearance),
+            directoryURL: URL(fileURLWithPath: arguments[6], isDirectory: true)
+        )
+        print("Published a four-level voxel city.")
+        exit(0)
+    }
     if option == "--export-earth-compact"
     {
         let arguments = CommandLine.arguments

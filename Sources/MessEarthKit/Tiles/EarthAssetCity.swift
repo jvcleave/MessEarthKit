@@ -8,6 +8,7 @@ struct EarthAssetCity
 {
     let collection: EarthPreparedCollection
     let maximumJobs: Int
+    var voxels: EarthVoxelCity? = nil
 
     func export(
         directoryURL: URL,
@@ -85,7 +86,7 @@ struct EarthAssetCity
         assemblePages: (EarthCityLayout, EarthAcquisitionFiles, URL) async throws -> URL
     ) async throws -> URL
     {
-        guard collection.modelCount <= maximumRegions else { throw EarthAssetExportError.capacityExceeded }
+        guard voxels != nil || collection.modelCount <= maximumRegions else { throw EarthAssetExportError.capacityExceeded }
         let staging = destination.deletingLastPathComponent().appendingPathComponent(".earth-\(UUID().uuidString).partial")
         let manager = FileManager.default
         try manager.createDirectory(at: staging, withIntermediateDirectories: false)
@@ -94,6 +95,34 @@ struct EarthAssetCity
         let scratch = staging.appendingPathComponent(".pages", isDirectory: true)
         try manager.createDirectory(at: scratch, withIntermediateDirectories: false)
         let files = EarthAcquisitionFiles(directoryURL: scratch)
+        let (layout, sources) = try await makePages(files, maximumRegions: maximumRegions, progress: progress)
+        let destinationURL = try await assemblePages(layout, files, staging)
+        try manager.removeItem(at: scratch)
+        let current = try EarthAssetExporter.checkedIndex(collection)
+        for model in sources
+        {
+            try Task.checkCancellation()
+            try EarthAssetExporter.verifyModel(current, id: model.id, rootHash: model.rootHash)
+        }
+        try Task.checkCancellation()
+        guard renamex_np(staging.path, destinationURL.path, UInt32(RENAME_EXCL)) == 0
+        else { throw errno == EEXIST ? EarthPreparationError.invalidDestination : EarthPreparationError.storage }
+        published = true
+        return destinationURL
+    }
+
+    typealias Source = (id: Int, rootHash: String)
+
+    private func makePages(
+        _ files: EarthAcquisitionFiles,
+        maximumRegions: Int,
+        progress: @Sendable (EarthAssetExporter.Progress) -> Void
+    ) async throws -> (EarthCityLayout, [Source])
+    {
+        if let voxels
+        {
+            return try await voxels.write(collection: collection, files: files, maximumRegions: maximumRegions, progress: progress)
+        }
         let profiles = try EarthCityModel.Profiles()
         let models = try await EarthCityJobs(collection: collection, maximumJobs: maximumJobs).run(
             maximumRegions: maximumRegions,
@@ -111,19 +140,7 @@ struct EarthAssetCity
             coarse: profiles.coarse,
             entries: entries
         )
-        let destinationURL = try await assemblePages(layout, files, staging)
-        try manager.removeItem(at: scratch)
-        let current = try EarthAssetExporter.checkedIndex(collection)
-        for model in models
-        {
-            try Task.checkCancellation()
-            try EarthAssetExporter.verifyModel(current, id: model.id, rootHash: model.rootHash)
-        }
-        try Task.checkCancellation()
-        guard renamex_np(staging.path, destinationURL.path, UInt32(RENAME_EXCL)) == 0
-        else { throw errno == EEXIST ? EarthPreparationError.invalidDestination : EarthPreparationError.storage }
-        published = true
-        return destinationURL
+        return (layout, models.map { ($0.id, $0.rootHash) })
     }
 
     static func assemble(

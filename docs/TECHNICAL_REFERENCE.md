@@ -466,6 +466,61 @@ preserve the original geographic frame, credits and all four page levels.
 The same validation and exclusive publication rules apply to the entire
 result. GLB and USDZ settings do not change this export.
 
+#### Voxel Grid cities
+
+Use an explicit voxel export for a complete preparation and the matching
+capture request. Only the destination extension changes between ordinary
+v4 and lossless Compact v1. The original city workflows are unchanged.
+
+```swift
+let city = try await EarthAssetExporter().exportVoxelCity(
+    collection: prepared,
+    request: archive.request,
+    settings: EarthVoxelGridSettings(size: .four, appearance: .sampledColors),
+    directoryURL: destination
+)
+```
+
+Pass a new `.messearthcompact` or `.messearth` directory outside the source.
+The exporter checks the request center against the prepared geographic
+origin. The caller supplies the matching dimensions and rotation. To
+validate a saved archive against the preparation, use `matchesSource(_:)`.
+
+The offline probe accepts a saved source, matching complete preparation,
+native size in meters, appearance (`sampledColors` or `clay`) and output.
+
+```sh
+scratch="$HOME/Library/Developer/Xcode/DerivedData/MessEarthKit/swiftpm"
+swift run --arch arm64 --scratch-path "$scratch" \
+  MessEarthKitIntegrationProbe --export-voxel-city \
+  "$source" "$prepared" 4 sampledColors "$output/Blocks.messearthcompact"
+```
+
+One worker samples the same opaque or masked surfaces as [Voxel Grid
+USDZ](#voxel-grid-usdz) into a sparse grid across all source parts.
+Native sizes are 1, 2, 4, 8 and 16 m. Each occupied 32 by 32 by 32 block
+of cells becomes one independently streamable region. Overview, Distant,
+Medium and Native target 8, 4, 2 and 1 times the native size respectively.
+Each coarse cell includes occupied children and combines their linear
+colors by surface area. The first and last cells can be narrower, and
+rotated regions bisect edge bands to keep exact world bounds. A sparse
+or narrow region can retain fine detail even at a coarse level.
+
+Pages contain one opaque draw with no images. Sampled Colors uses linear
+vertex colors. Clay uses a uniform warm base color. The writer removes
+shared faces within each region and retains boundary faces to close each
+region independently. These faces can increase Native triangle counts over
+USDZ. Adjacent levels can show steps where they meet. The manifest uses
+the measured overview triangle fraction capped at one and one overview
+cell diagonal as its spatial error allowance. It carries the source
+identifier, origin and credits. Existing city pages contain mesh geometry,
+so original cell occupancy and export settings cannot be recovered from them.
+
+Both formats use single-package delivery. All four levels use the same
+mesh ID per region and must pass decoding before publication. The source
+grid, region keys, page staging and GPU residency each have a cost.
+A smaller stored package does not guarantee a smaller decoded page.
+
 #### Experimental Compact v1 export
 
 The opt-in `EarthAssetExporter.exportCompactCity` workflow writes one

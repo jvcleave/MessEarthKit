@@ -745,3 +745,86 @@ func groundProjectionKeepsRotatedStreetColorsAndExcludesRoofs(extend: Bool) thro
     }
     #expect(counts.count == 1)
 }
+
+@Test func voxelCityLevelsMatchAcrossPackages() async throws
+{
+    let parent = try preparationParent()
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 1180, depthMeters: 1170, rotationDegrees: 27)
+    let transform = simd_double4x4(columns: (SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(1, 0, 0, 0), SIMD4(6378136, 0, 0, 1)))
+    let raw = try preparationArchive(parent: parent, count: 1, sourceOverride: roofGridGLB(count: 3), transformOverride: transform, requestOverride: request)
+    let collection = try await EarthModelPreparer().prepare(archive: raw, directoryURL: parent.appendingPathComponent("prepared"), profile: EarthPreparationProfile())
+    let exporter = EarthAssetExporter()
+    let cancelled = parent.appendingPathComponent("cancelled.messearthcompact")
+    let task = Task
+    {
+        try await exporter.exportVoxelCity(collection: collection, request: request, settings: .init(size: .sixteen), directoryURL: cancelled)
+        { _ in withUnsafeCurrentTask { $0?.cancel() } }
+    }
+    await #expect(throws: CancellationError.self) { try await task.value }
+    #expect(!FileManager.default.fileExists(atPath: cancelled.path))
+    #expect(try !FileManager.default.contentsOfDirectory(atPath: parent.path).contains { $0.hasSuffix(".partial") })
+    for appearance in [EarthVoxelGridSettings.Appearance.sampledColors, .clay]
+    {
+        let settings = EarthVoxelGridSettings(size: .sixteen, appearance: appearance)
+        let base = parent.appendingPathComponent(appearance.rawValue)
+        let reference = try await exporter.exportVoxelCity(collection: collection, request: request, settings: settings, directoryURL: base.appendingPathExtension("messearth"))
+        let folder = try await exporter.exportVoxelCity(collection: collection, request: request, settings: settings, directoryURL: base.appendingPathExtension("messearthcompact"))
+        let catalog = try checkCompactCity(folder, reference: reference)
+        #expect(catalog.city.manifest.version == 4)
+        #expect(catalog.city.manifest.regions.count > 1)
+        #expect(catalog.city.bounds.minimum.y < 0)
+        var triangles = [Int](repeating: 0, count: 4)
+        for region in catalog.city.manifest.regions
+        {
+            for level in EarthCompactCatalog.Level.allCases
+            {
+                let slice = try catalog.slice(region.id, level: level)
+                let pack = try Data(contentsOf: folder.appendingPathComponent(catalog.packs[slice.pack].name))
+                let page = try catalog.decode(pack[slice.range], packByteCount: pack.count, regionID: region.id, level: level)
+                let draw = try #require(page.draws.first)
+                #expect(page.draws.count == 1 && draw.meshID == region.id && draw.pixels.isEmpty)
+                #expect(draw.baseColor == (appearance == .clay ? SIMD4(0.78, 0.71, 0.62, 1) : SIMD4(repeating: 1)))
+                triangles[level.rawValue] += draw.triangleCount
+            }
+        }
+        #expect(triangles[0] < triangles[1] && triangles[1] < triangles[2] && triangles[2] < triangles[3], "Triangle counts by level \(triangles)")
+        await #expect(throws: EarthPreparationError.invalidDestination)
+        {
+            _ = try await exporter.exportVoxelCity(collection: collection, request: request, settings: settings, directoryURL: folder)
+        }
+    }
+}
+
+@Test func voxelCityAreaWeightsAndWinding() throws
+{
+    let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 2, depthMeters: 1)
+    let settings = EarthVoxelGridSettings(size: .one)
+    let grid = try EarthVoxelGrid(request: request, settings: settings)
+    let red = EarthMaterial(name: "Red", baseColor: SIMD4(1, 0, 0, 1), baseColorTexture: nil, metallic: 0, roughness: 1, isUnlit: false, isDoubleSided: false, alphaMode: .opaque, alphaCutoff: 0.5)
+    let blue = EarthMaterial(name: "Blue", baseColor: SIMD4(0, 0, 1, 1), baseColorTexture: nil, metallic: 0, roughness: 1, isUnlit: false, isDoubleSided: false, alphaMode: .opaque, alphaCutoff: 0.5)
+    try grid.consume(surface(-1 ... 0, -0.5 ... 0.5, height: -0.25), material: red)
+    try grid.consume(surface(0 ... 0.5, -0.5 ... 0.5, height: -0.25), material: blue)
+    let region = EarthVoxelRegion(grid: grid, cells: Array(grid.accumulated.keys), settings: settings)
+    let native = try region.page(id: 1, stride: 1)
+    let coarse = try region.page(id: 1, stride: 8)
+    #expect(native.faces == 10 && coarse.faces == 6)
+    let record = EarthAssetCatalog.Region(id: 1, bounds: region.bounds, sourceSHA256: String(repeating: "0", count: 64), overviewErrorMeters: 0, overview: coarse.bytes, detail: native.bytes)
+    let manifest = try EarthAssetCatalog.encode(sourceSHA256: record.sourceSHA256, coversEntireSource: true, origin: .zero, attributions: ["Test"], overviewTriangleFraction: 1, maximumErrorMeters: 0, overviewTextureDimension: 64, regions: [record])
+    let page = try EarthAssetCatalog(manifestData: manifest).decode(coarse.bytes, regionID: 1, level: .overview)
+    let draw = try #require(page.draws.first)
+    page.bytes.withUnsafeBytes
+    { (bytes: UnsafeRawBufferPointer) in
+        func triple(_ i: Int, _ component: Int = 0) -> SIMD3<Float>
+        {
+            let offset = draw.vertices.lowerBound + i * EarthAssetPage.vertexStride + 4 * component
+            return SIMD3((0 ..< 3).map { bytes.loadUnaligned(fromByteOffset: offset + $0 * 4, as: Float.self) })
+        }
+        for i in stride(from: 0, to: draw.vertexCount, by: 4)
+        {
+            let normal = simd_cross(triple(i + 1) - triple(i), triple(i + 2) - triple(i))
+            #expect(simd_dot(normal, triple(i) - SIMD3(0, -0.5, 0)) > 0)
+            #expect(simd_distance(triple(i, 5), SIMD3<Float>(2.0 / 3, 0, 1.0 / 3)) < 0.00001)
+        }
+    }
+}

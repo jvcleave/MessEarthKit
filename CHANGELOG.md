@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Export four-level Voxel Grid cities as MESS Earth v4 or Compact v1 with
+  Sampled Colors or Clay.
+
 ## 1.8.0
 
 - On macOS 15, disable vertex colors for USDZ exports because Model I/O

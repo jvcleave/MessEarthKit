@@ -154,6 +154,39 @@ public actor EarthAssetExporter
         catch is CocoaError, is EarthAcquisitionError { throw EarthPreparationError.storage }
     }
 
+    /// Sample one complete selection into four spatial voxel levels. The
+    /// destination extension selects an expanded .messearth or .messearthcompact.
+    public func exportVoxelCity(
+        collection: EarthPreparedCollection,
+        request: EarthDownloadRequest,
+        settings: EarthVoxelGridSettings,
+        directoryURL: URL,
+        progress: @Sendable (Progress) -> Void = { _ in }
+    ) async throws -> URL
+    {
+        guard !isWorking else { throw EarthCaptureError.alreadyCapturing }
+        guard request.center == collection.geographicOrigin else { throw EarthPreparationError.invalidCollection }
+        let size = Double(settings.size.rawValue)
+        guard request.widthMeters >= size, request.depthMeters >= size else { throw EarthAssetExportError.invalidSpatialProfile }
+        isWorking = true
+        defer { isWorking = false }
+        let voxels = EarthVoxelCity(request: request, settings: settings)
+        let city = EarthAssetCity(collection: collection, maximumJobs: 1, voxels: voxels)
+        do
+        {
+            if directoryURL.pathExtension == EarthCompactCatalog.pathExtension
+            {
+                return try await EarthCompactCity(city: city).export(directoryURL: directoryURL, expanded: true, progress: progress)
+            }
+            return try await city.export(directoryURL: directoryURL, delivery: .unrestricted, chooseLargeCity: nil, progress: progress)
+        }
+        catch EarthAssetError.capacityExceeded { throw EarthAssetExportError.capacityExceeded }
+        catch is EarthAssetError, is EarthCompactError { throw EarthAssetExportError.invalidDelivery }
+        catch is CocoaError, is EarthAcquisitionError { throw EarthPreparationError.storage }
+        catch EarthUSDZExportError.sourceChanged { throw EarthPreparationError.sourceChanged }
+        catch EarthUSDZExportError.requirements { throw EarthAssetExportError.capacityExceeded }
+    }
+
     private func makePlan(
         collection: EarthPreparedCollection,
         selection: EarthModelSelection,
