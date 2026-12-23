@@ -1,6 +1,7 @@
 import Foundation
 import MessEarthAssetKit
 @testable import MessEarthKit
+import Synchronization
 import Testing
 
 private actor AvailabilityFixture
@@ -314,4 +315,105 @@ private actor AvailabilityTraversalFixture
     }
     await #expect(throws: CancellationError.self) { try await task.value }
     #expect(await fixture.loads == 2)
+}
+
+private actor PausedScanFixture
+{
+    var paths: [String] = []
+    var changed = false
+    func changeRoot() { changed = true }
+
+    func load(_ url: URL) throws -> Data
+    {
+        paths.append(url.lastPathComponent)
+        switch url.lastPathComponent
+        {
+            case "root.json":
+                let root = #"""
+                {"asset":{"version":"1.0"},"root":{"boundingVolume":{"sphere":[6378137,0,0,500]},"geometricError":50,"children":[
+                {"boundingVolume":{"sphere":[6378137,40,0,5]},"geometricError":10,"content":{"uri":"east.json"}},
+                {"boundingVolume":{"sphere":[6378137,0,0,5]},"geometricError":10,"content":{"uri":"center.json"}}]}}
+                """#
+                return Data((changed ? root.replacingOccurrences(of: "east.json", with: "other.json") : root).utf8)
+            case "center.json", "east.json":
+                let name = url.deletingPathExtension().lastPathComponent
+                let x = name == "center" ? 0 : 40
+                return Data(#"{"asset":{"version":"1.0"},"root":{"boundingVolume":{"sphere":[6378137,\#(x),0,5]},"geometricError":1,"content":{"uri":"\#(name).glb"}}}"#.utf8)
+            default: throw EarthCaptureError.requestFailed(404)
+        }
+    }
+}
+
+@Test func pausedVerificationPreservesCropAndResumeScope() async throws
+{
+    let fixture = PausedScanFixture()
+    let payload = try #require(precheckFixtureResources(flatNormals: false)["/v1/3dtiles/block.glb"])
+    func acquisition() -> EarthSourceAcquisition
+    {
+        EarthSourceAcquisition(apiKey: "fixture", metadataLoader: { url, _ in try await fixture.load(url) }, downloader: { url, output in
+            #expect(url.lastPathComponent == "center.glb")
+            try payload.write(to: output)
+            return payload.count
+        })
+    }
+    let request = try availabilityRequest()
+    let service = acquisition()
+    let report = try await service.checkPausableAvailability(request: request, pauseRequested: { await fixture.paths.count == 2 }, updates: { _, _ in })
+    #expect(report.isPaused && report.status == .incomplete && report.verifiedPlacementCount == 1)
+    #expect(!report.supports(.allowGaps) && !report.supports(.strict))
+    #expect(await fixture.paths == ["root.json", "center.json"])
+    let crop = try #require(try report.suggestedCrop())
+    #expect(request.containsSelection(crop) && crop.widthMeters < request.widthMeters)
+    #expect(try report.rechecking(crop).status == .available)
+    #expect(try report.status(for: request) == .incomplete)
+    let parent = try preparationParent()
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let directory = parent.appendingPathComponent("restricted")
+    let archive = try await report.createVerifiedArchive(directoryURL: directory)
+    #expect(archive.verifiedOnly && archive.request.detailPolicy == .allowGaps)
+    #expect(archive.request.widthMeters == request.widthMeters)
+    let interrupted = EarthSourceAcquisition(apiKey: "fixture", metadataLoader: { url, _ in try await fixture.load(url) }, downloader: { _, _ in throw CancellationError() })
+    await #expect(throws: CancellationError.self)
+    { try await interrupted.download(request: archive.request, directoryURL: directory, resuming: true) }
+    let reopened = try await EarthSourceArchive.open(directoryURL: directory)
+    #expect(reopened.verifiedOnly && reopened.state == .paused)
+    let completed = try await acquisition().download(request: archive.request, directoryURL: directory, resuming: true)
+    #expect(completed.verifiedOnly && completed.selectedTileCount == 1 && completed.detailExceptionCount == 1)
+    #expect(await !fixture.paths.contains("east.json"))
+    let extracted = try await completed.extract(archive.request, directoryURL: parent.appendingPathComponent("copy"))
+    #expect(extracted.detailExceptionCount == 1)
+    let full = try await service.checkPausableAvailability(request: request, continuing: true, pauseRequested: { false }, updates: { _, _ in })
+    #expect(!full.isPaused && full.status == .available && full.verifiedPlacementCount == 2)
+    #expect(full.metadataRequests == 3)
+    let changed = try await report.createVerifiedArchive(directoryURL: parent.appendingPathComponent("changed"))
+    await fixture.changeRoot()
+    await #expect(throws: EarthAcquisitionError.sourceChanged)
+    { try await acquisition().download(request: changed.request, directoryURL: changed.directoryURL, resuming: true) }
+}
+
+@Test func pausedBeforeAnyVerifiedTileDoesNotAuthorizeDownload() async throws
+{
+    let fixture = PausedScanFixture()
+    let service = EarthSourceAcquisition(apiKey: "fixture", metadataLoader: { url, _ in try await fixture.load(url) }, downloader: { _, _ in throw CancellationError() })
+    let report = try await service.checkPausableAvailability(request: availabilityRequest(), pauseRequested: { true }, updates: { _, _ in })
+    #expect(report.isPaused && report.verifiedPlacementCount == 0)
+    #expect(try report.suggestedCrop() == nil)
+    let parent = try preparationParent()
+    defer { try? FileManager.default.removeItem(at: parent) }
+    await #expect(throws: EarthCaptureError.self)
+    { try await report.createVerifiedArchive(directoryURL: parent.appendingPathComponent("empty")) }
+}
+
+@Test func pausedVerificationExpiresWithoutAnotherRequest() async throws
+{
+    let fixture = PausedScanFixture()
+    let clock = Mutex(ContinuousClock.now)
+    let service = EarthSourceAcquisition(apiKey: "fixture", metadataLoader: { url, _ in try await fixture.load(url) }, downloader: { _, _ in throw CancellationError() }, now: { clock.withLock { $0 } })
+    let request = try availabilityRequest()
+    let paused = try await service.checkPausableAvailability(request: request, pauseRequested: { true }, updates: { _, _ in })
+    #expect(paused.isPaused)
+    clock.withLock { $0 = $0.advanced(by: .seconds(10800)) }
+    await #expect(throws: EarthAcquisitionError.sourceChanged)
+    { try await service.checkPausableAvailability(request: request, continuing: true, pauseRequested: { false }, updates: { _, _ in }) }
+    #expect(await fixture.paths == ["root.json"])
 }

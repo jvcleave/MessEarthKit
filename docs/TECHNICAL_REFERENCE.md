@@ -1171,6 +1171,36 @@ The flattened source manifest includes the policy and exception count in
 its extras. A host should retain the chosen policy alongside exported
 assets because downstream viewers need not display capture metadata.
 
+### Pausing a metadata check
+
+Use `checkPausableAvailability(request:continuing:pauseRequested:updates:)`
+for interactive checks. The scan visits siblings near the center first.
+Return true from the pause callback to stop opening new branches after
+the current request. Cancellation still discards the scan. A scan that
+finishes before another branch is needed returns a completed report.
+
+A paused report has `isPaused` set and status `.incomplete`. Regions with
+zero placements mark unchecked branches. They block crop candidates but
+do not count toward `verifiedPlacementCount`. Preview `suggestedCrop()`
+and require `rechecking(_:)` to return `.available` before accepting it.
+The bounded search may miss a larger crop or find none.
+
+To continue, pass the same request to the same acquisition with
+`continuing: true` within three hours of the original start. Replace the
+previous drawing as updates replay. The request count is cumulative.
+The cache retains the root within the 64 MiB budget. Evicted child
+documents may require another request. Changed fingerprints fail the scan.
+
+For a paused report with verified placements, call
+`createVerifiedArchive(directoryURL:)` and use the returned archive’s
+request and directory with `download` and `resuming: true`. This keeps the
+original bounds with `.allowGaps`. The version 2 journal pins sanitized
+metadata fingerprints. Each transfer revalidates the hierarchy and skips
+unchecked branches and coarser placements. The exception count includes
+skipped metadata references, not a count of their unknown descendants.
+Older readers reject these journals. Ordinary checks and downloads still
+use the existing APIs and version 1 journals.
+
 ### Metadata-only availability
 
 Use an authorized acquisition session to check a single download target.

@@ -21,7 +21,7 @@ mixed coverage, see [how to skip gaps or retain coarser tiles](docs/TECHNICAL_RE
 
 ## SwiftPM
 
-The [1.8.0 package](https://github.com/jvcleave/MessEarthKit/tree/1.8.0)
+The [1.9.0 package](https://github.com/jvcleave/MessEarthKit/tree/1.9.0)
 requires **macOS 15.6+** and **Swift 6.2+**. It exposes the `MessEarthKit` library.
 Your app supplies file access and rendering.
 
@@ -29,14 +29,14 @@ Your app supplies file access and rendering.
 
 In Xcode, choose **File → Add Package Dependencies**, enter
 [`https://github.com/jvcleave/MessEarthKit.git`](https://github.com/jvcleave/MessEarthKit.git),
-choose **Up to Next Major Version** starting at **1.8.0**, and add the
+choose **Up to Next Major Version** starting at **1.9.0**, and add the
 **MessEarthKit** product to your app target.
 See Apple's [package dependency guide](https://developer.apple.com/documentation/xcode/adding-package-dependencies-to-your-app).
 
 Add the package to the `dependencies` array in `Package.swift`.
 
 ```swift
-.package(url: "https://github.com/jvcleave/MessEarthKit.git", from: "1.8.0")
+.package(url: "https://github.com/jvcleave/MessEarthKit.git", from: "1.9.0")
 ```
 
 Link the library in your target’s dependencies.

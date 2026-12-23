@@ -120,6 +120,8 @@ public struct EarthSourceArchive: Sendable
     public let directoryURL: URL
     public let request: EarthDownloadRequest
     public let state: State
+    /// A paused check restricted acquisition to the metadata it verified.
+    public let verifiedOnly: Bool
     public let completedPayloadCount: Int
     /// Terminal placements skipped by allowGaps or retained at coarser detail by bestAvailable.
     public let detailExceptionCount: Int
@@ -217,7 +219,7 @@ public struct EarthSourceArchive: Sendable
                 try source.forEachDetailException
                 { data in
                     try Task.checkCancellation()
-                    if let tile = try Self.intersectingTile(data, selection: selection)
+                    if let tile = try Self.intersectingTile(data, selection: selection, exception: true)
                     { try index.recordDetailException(tile) }
                 }
             }
@@ -245,11 +247,15 @@ public struct EarthSourceArchive: Sendable
         return index
     }
 
-    private static func intersectingTile(_ data: Data, selection: EarthRegionSelection) throws -> EarthTileset.Tile?
+    private static func intersectingTile(_ data: Data, selection: EarthRegionSelection, exception: Bool = false) throws -> EarthTileset.Tile?
     {
         let tile = try JSONDecoder().decode(EarthTileset.Tile.self, from: data)
-        guard let uri = tile.content?.uri, uri.hasPrefix("tiles/"), uri.hasSuffix(".glb"), uri.utf8.count == 74,
-              uri.dropFirst(6).dropLast(4).allSatisfy({ $0.isASCII && $0.isHexDigit }),
+        guard let uri = tile.content?.uri else { throw EarthAcquisitionError.invalidArchive }
+        let metadata = exception && uri.hasPrefix("metadata/")
+        let prefix = metadata ? "metadata/" : "tiles/"
+        let suffix = metadata ? ".json" : ".glb"
+        guard uri.hasPrefix(prefix), uri.hasSuffix(suffix), uri.utf8.count == prefix.count + 64 + suffix.count,
+              uri.dropFirst(prefix.count).dropLast(suffix.count).allSatisfy({ $0.isASCII && $0.isHexDigit }),
               tile.contents == nil, (tile.children ?? []).isEmpty, tile.geometricError == 0 else { throw EarthAcquisitionError.invalidArchive }
         let match = try EarthSourceTileSelection(tile: tile, parentTransform: matrix_identity_double4x4, inheritedRefine: "REPLACE", selection: selection)
         return match == nil ? nil : tile

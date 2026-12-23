@@ -11,6 +11,7 @@ public struct EarthDetailRegion: Sendable
     public let north: Double
     public let geometricErrorMeters: Double
     public let blocksDetail: Bool
+    /// Zero identifies an unchecked branch on a paused snapshot.
     public let placementCount: Int
 }
 
@@ -27,6 +28,30 @@ public struct EarthDetailAvailability: Sendable
     public let regions: [EarthDetailRegion]
     public let status: EarthDetailStatus
     fileprivate let nodes: [EarthAvailabilityNode]
+
+    fileprivate var verifiedMetadata: [String: String]?
+
+    /// Only an explicitly paused traversal can seed a restricted download.
+    public var isPaused: Bool { verifiedMetadata != nil }
+
+    public var verifiedPlacementCount: Int
+    {
+        regions.reduce(0)
+        { count, region in
+            guard !region.blocksDetail, region.geometricErrorMeters <= request.maximumGeometricErrorMeters else { return count }
+            return count + region.placementCount
+        }
+    }
+
+    /// Create a resumable, allow-gaps archive restricted to the checked hierarchy.
+    public func createVerifiedArchive(directoryURL: URL) async throws -> EarthSourceArchive
+    {
+        try Task.checkCancellation()
+        guard let verifiedMetadata, verifiedPlacementCount > 0 else { throw EarthCaptureError.noCoverage }
+        let partial = try EarthDownloadRequest(center: request.center, widthMeters: request.widthMeters, depthMeters: request.depthMeters, rotationDegrees: request.rotationDegrees, maximumGeometricErrorMeters: request.maximumGeometricErrorMeters, detailPolicy: .allowGaps)
+        let index = try EarthAcquisitionIndex(directoryURL: directoryURL, creating: partial, verifiedMetadata: verifiedMetadata)
+        return try index.snapshot()
+    }
 
     /// The report always describes the requested target, including when a
     /// host explicitly permits exceptions during acquisition.
@@ -69,7 +94,7 @@ public struct EarthDetailAvailability: Sendable
     /// Run on a worker. A nil result never changes the requested detail.
     public func suggestedCrop() throws -> EarthDownloadRequest?
     {
-        guard status == .detailUnavailable else { return nil }
+        guard status == .detailUnavailable || isPaused else { return nil }
         return try EarthDetailCropSearch(snapshot: self).search()
     }
 
@@ -131,7 +156,11 @@ actor EarthAvailabilityScan
     private let selection: EarthRegionSelection
     private let limit: Int
     private let progress: @Sendable (EarthCaptureProgress) -> Void
-    private let updates: (@Sendable (Int, [EarthDetailRegion]) async throws -> Void)?
+    private var updates: (@Sendable (Int, [EarthDetailRegion]) async throws -> Void)?
+    private var pauseRequested: (@Sendable () async -> Bool)?
+    private var paused = false
+    private var fingerprints: [String: String] = [:]
+    private var rootID: String?
     private var pending: [EarthDetailRegion] = []
     private var lastUpdate = ContinuousClock.now
     private var lastCount = 0
@@ -145,7 +174,7 @@ actor EarthAvailabilityScan
     private var requests = 0
     private var nodes: [EarthAvailabilityNode] = []
 
-    init(access: EarthSourceAccess, transport: EarthRequestTransport, request: EarthDownloadRequest, limit: Int, progress: @escaping @Sendable (EarthCaptureProgress) -> Void, updates: (@Sendable (Int, [EarthDetailRegion]) async throws -> Void)?)
+    init(access: EarthSourceAccess, transport: EarthRequestTransport, request: EarthDownloadRequest, limit: Int, progress: @escaping @Sendable (EarthCaptureProgress) -> Void)
     {
         self.access = access
         self.transport = transport
@@ -153,17 +182,24 @@ actor EarthAvailabilityScan
         selection = EarthRegionSelection(request: request)
         self.limit = limit
         self.progress = progress
-        self.updates = updates
     }
 
-    func run() async throws -> (EarthDetailAvailability, EarthTileset)
+    func run(pauseRequested: (@Sendable () async -> Bool)?, updates: (@Sendable (Int, [EarthDetailRegion]) async throws -> Void)?) async throws -> (EarthDetailAvailability, EarthTileset)
     {
+        self.pauseRequested = pauseRequested
+        self.updates = updates
+        defer { self.pauseRequested = nil; self.updates = nil }
+        paused = false
+        nodes.removeAll(keepingCapacity: true)
+        sentRegions = false
         let root = try access.resourceURL(uri: "/v1/3dtiles/root.json", parent: URL(string: "https://tile.googleapis.com")!)
         let tileset = try await load(root, transform: matrix_identity_double4x4, refine: "REPLACE", depth: 0)
         try Task.checkCancellation()
         try await publish(force: true)
         let result = try EarthDetailAvailability.evaluate(nodes, request: request)
-        return (EarthDetailAvailability(request: request, metadataRequests: requests, regions: result.regions, status: result.status, nodes: nodes), tileset)
+        var report = EarthDetailAvailability(request: request, metadataRequests: requests, regions: result.regions, status: result.status, nodes: nodes)
+        if paused { report.verifiedMetadata = fingerprints }
+        return (report, tileset)
     }
 
     private func publish(force: Bool = false) async throws
@@ -196,6 +232,7 @@ actor EarthAvailabilityScan
             progress(.init(sourceRequests: requests, visitedTiles: nodes.count, downloadedTiles: 0, downloadedBytes: 0))
             while cachedBytes + data.count > 64 * 1024 * 1024, let oldest = insertionOrder.popFirst()
             {
+                if oldest == rootID { continue }
                 cachedBytes -= documents.removeValue(forKey: oldest)?.count ?? 0
             }
             documents[id] = data
@@ -205,8 +242,34 @@ actor EarthAvailabilityScan
         }
         try Task.checkCancellation()
         let tileset = try EarthSourceMetadata.decode(data)
+        if pauseRequested != nil
+        {
+            if depth == 0 { rootID = id }
+            let hash = try EarthSourceAccess.digest(EarthSourceMetadata.sanitized(tileset, parent: url, access: access))
+            if let previous = fingerprints[id], previous != hash { throw EarthAcquisitionError.sourceChanged }
+            fingerprints[id] = hash
+        }
         try await visit(tileset.root, parent: url, transform: transform, refine: refine, depth: depth)
         return tileset
+    }
+
+    // Order siblings only. Bounds guide priority, never eligibility.
+    private func centerFirst(_ children: [EarthTileset.Tile], parent: simd_double4x4) throws -> [EarthTileset.Tile]
+    {
+        guard children.count <= 100000 - nodes.count else { throw EarthImportError.limitExceeded("Availability analysis tile count.") }
+        guard children.count > 1 else { return children }
+        let latitude = request.center.latitude * .pi / 180
+        let longitude = request.center.longitude * .pi / 180
+        return try children.map
+        { tile in
+            try Task.checkCancellation()
+            let bounds = tile.boundingVolume
+            let box = try bounds.region ?? selection.surfaceEnvelope(bounds: bounds, transform: parent * tile.localTransform())
+            let mid = (box[0] + box[2]) / 2 + (box[2] < box[0] ? .pi : 0)
+            let x = (mid - longitude).remainder(dividingBy: 2 * .pi) * cos(latitude)
+            let y = (box[1] + box[3]) / 2 - latitude
+            return (tile, x * x + y * y)
+        }.sorted { $0.1 < $1.1 }.map { $0.0 }
     }
 
     private func visit(_ tile: EarthTileset.Tile, parent: URL, transform: simd_double4x4, refine: String, depth: Int) async throws
@@ -231,7 +294,18 @@ actor EarthAvailabilityScan
                 switch url.pathExtension.lowercased()
                 {
                     case "json":
-                        if requests == limit, documents[access.identity(url)] == nil { nodes[index].checked = false }
+                        let id = access.identity(url)
+                        if fingerprints[id] == nil, !paused, let pauseRequested { paused = await pauseRequested() }
+                        if paused, fingerprints[id] == nil
+                        {
+                            // The unresolved subtree blocks a crop but carries no placement.
+                            let bounds = tile.boundingVolume
+                            let box = try bounds.region ?? selection.surfaceEnvelope(bounds: bounds, transform: world)
+                            let unknown = EarthDetailRegion(west: box[0] * 180 / .pi, south: box[1] * 180 / .pi, east: box[2] * 180 / .pi, north: box[3] * 180 / .pi, geometricErrorMeters: 0, blocksDetail: true, placementCount: 0)
+                            guard nodes.count < 100000 else { throw EarthImportError.limitExceeded("Availability analysis tile count.") }
+                            nodes.append(.init(bounds: bounds, transform: world, end: nodes.count + 1, region: unknown))
+                        }
+                        else if requests == limit, documents[id] == nil { nodes[index].checked = false }
                         else { _ = try await load(url, transform: world, refine: selected.refine, depth: depth + 1) }
                     case "glb": placements += 1
                     default: throw EarthImportError.unsupportedContent("Source content must be a GLB or an explicit JSON tileset.")
@@ -262,7 +336,8 @@ actor EarthAvailabilityScan
         }
         if selected.descend
         {
-            for child in selected.children
+            let children = try pauseRequested == nil ? selected.children : centerFirst(selected.children, parent: world)
+            for child in children
             {
                 try await visit(child, parent: parent, transform: world, refine: selected.refine, depth: depth + 1)
             }

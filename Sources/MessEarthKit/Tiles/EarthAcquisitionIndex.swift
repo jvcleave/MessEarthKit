@@ -18,7 +18,7 @@ final class EarthAcquisitionIndex
     private var handle: OpaquePointer?
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-    init(directoryURL: URL, creating request: EarthDownloadRequest?, readOnly: Bool = false) throws
+    init(directoryURL: URL, creating request: EarthDownloadRequest?, readOnly: Bool = false, verifiedMetadata: [String: String]? = nil) throws
     {
         guard directoryURL.isFileURL else { throw EarthAcquisitionError.invalidArchive }
         files = EarthAcquisitionFiles(directoryURL: directoryURL.standardizedFileURL)
@@ -40,8 +40,26 @@ final class EarthAcquisitionIndex
             try execute("CREATE TABLE payloads (id TEXT PRIMARY KEY, bytes INTEGER NOT NULL DEFAULT 0, hash TEXT NOT NULL DEFAULT '', completed INTEGER NOT NULL DEFAULT 0, validated_run INTEGER NOT NULL DEFAULT 0)")
             try execute("CREATE TABLE placements (run INTEGER NOT NULL, ordinal INTEGER NOT NULL, tile TEXT NOT NULL, PRIMARY KEY(run,ordinal))")
             if request.detailPolicy != .strict { try execute("CREATE TABLE detail_exceptions (tile TEXT NOT NULL)") }
+            if let verifiedMetadata
+            {
+                guard request.detailPolicy == .allowGaps, !verifiedMetadata.isEmpty else { throw EarthAcquisitionError.invalidArchive }
+                try execute("BEGIN IMMEDIATE")
+                try statement("INSERT INTO metadata(id,hash) VALUES(?,?)")
+                { query in
+                    for (id, hash) in verifiedMetadata
+                    {
+                        try Task.checkCancellation()
+                        sqlite3_reset(query)
+                        try bind(id, query, 1)
+                        try bind(hash, query, 2)
+                        try done(query)
+                    }
+                }
+                try execute("COMMIT")
+            }
+            let version = verifiedMetadata == nil ? 1 : 2
             let encoded = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
-            try statement("INSERT INTO job(id,version,request,state) VALUES(1,1,?,'paused')")
+            try statement("INSERT INTO job(id,version,request,state) VALUES(1,\(version),?,'paused')")
             { query in try bind(encoded, query, 1); try done(query) }
         }
         else
@@ -76,11 +94,13 @@ final class EarthAcquisitionIndex
     {
         try statement("SELECT version,request,state,requests,issue,run FROM job WHERE id=1")
         { query in
-            guard sqlite3_step(query) == SQLITE_ROW, sqlite3_column_int(query, 0) == 1,
+            guard sqlite3_step(query) == SQLITE_ROW, [1, 2].contains(sqlite3_column_int(query, 0)),
                   let state = EarthSourceArchive.State(rawValue: string(query, 2)),
                   let data = string(query, 1).data(using: .utf8),
                   let request = try? JSONDecoder().decode(EarthDownloadRequest.self, from: data)
             else { throw EarthAcquisitionError.invalidArchive }
+            let restricted = sqlite3_column_int(query, 0) == 2
+            guard !restricted || request.detailPolicy == .allowGaps else { throw EarthAcquisitionError.invalidArchive }
             let count = try scalar("SELECT COUNT(*) FROM payloads WHERE completed=1")
             let bytes = try scalar("SELECT COALESCE(SUM(bytes),0) FROM payloads WHERE completed=1")
             let placements = try scalar("SELECT COUNT(*) FROM placements WHERE run=(SELECT run FROM job WHERE id=1)")
@@ -89,6 +109,7 @@ final class EarthAcquisitionIndex
                 directoryURL: files.directoryURL,
                 request: request,
                 state: state,
+                verifiedOnly: restricted,
                 completedPayloadCount: count,
                 detailExceptionCount: request.detailPolicy == .strict ? 0 : try scalar("SELECT COUNT(*) FROM detail_exceptions"),
                 selectedTileCount: placements,
@@ -100,6 +121,16 @@ final class EarthAcquisitionIndex
     }
 
     func requestStarted() throws { try execute("UPDATE job SET requests=requests+1 WHERE id=1") }
+
+    func hasVerifiedMetadata(_ id: String) throws -> Bool
+    {
+        try statement("SELECT COUNT(*) FROM metadata WHERE id=?")
+        { query in
+            try bind(id, query, 1)
+            guard sqlite3_step(query) == SQLITE_ROW else { throw EarthAcquisitionError.storage }
+            return sqlite3_column_int(query, 0) == 1
+        }
+    }
 
     func registerMetadata(id: String, data: Data) throws
     {

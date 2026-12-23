@@ -20,6 +20,7 @@ public actor EarthSourceAcquisition
         let deadline: ContinuousClock.Instant
     }
 
+    private var pausedScan: (scan: EarthAvailabilityScan, request: EarthDownloadRequest, deadline: ContinuousClock.Instant)?
     private var checkedRoot: CheckedRoot?
     private var expiration: Task<Void, Never>?
     private let now: @Sendable () -> ContinuousClock.Instant
@@ -65,27 +66,55 @@ public actor EarthSourceAcquisition
         try await inspect(request: request, limit: maximumMetadataRequests, progress: { _ in }, updates: updates)
     }
 
+    /// Cooperatively stop before fetching another unknown branch. Continue
+    /// on the same acquisition to replay cached metadata within three hours.
+    public func checkPausableAvailability(
+        request: EarthDownloadRequest,
+        continuing: Bool = false,
+        pauseRequested: @escaping @Sendable () async -> Bool,
+        updates: @escaping @Sendable (Int, [EarthDetailRegion]) async throws -> Void
+    ) async throws -> EarthDetailAvailability
+    {
+        try await inspect(request: request, limit: .max, progress: { _ in }, updates: updates, continuing: continuing, pauseRequested: pauseRequested)
+    }
+
     private func inspect(
         request: EarthDownloadRequest,
         limit: Int,
         progress: @escaping @Sendable (EarthCaptureProgress) -> Void,
-        updates: (@Sendable (Int, [EarthDetailRegion]) async throws -> Void)?
+        updates: (@Sendable (Int, [EarthDetailRegion]) async throws -> Void)?,
+        continuing: Bool = false,
+        pauseRequested: (@Sendable () async -> Bool)? = nil
     ) async throws -> EarthDetailAvailability
     {
         guard !isBusy else { throw EarthCaptureError.alreadyCapturing }
         try Task.checkCancellation()
         guard !access.apiKey.isEmpty else { throw EarthCaptureError.missingAPIKey }
+        let previous = pausedScan
         discardRoot()
         guard limit > 0 else { throw EarthImportError.invalidContent("Enter a positive metadata request limit.") }
         isBusy = true
         defer { isBusy = false }
-        let deadline = now().advanced(by: .seconds(3 * 60 * 60))
-        let scan = EarthAvailabilityScan(access: access, transport: transport, request: request, limit: limit, progress: progress, updates: updates)
-        let (report, tileset) = try await scan.run()
-        try Task.checkCancellation()
-        if now() < deadline, report.status == .available || report.status == .detailUnavailable
+        let deadline: ContinuousClock.Instant
+        let scan: EarthAvailabilityScan
+        if continuing
         {
-            checkedRoot = CheckedRoot(tileset: tileset, report: report, deadline: deadline)
+            guard let previous, previous.request == request, now() < previous.deadline else { throw EarthAcquisitionError.sourceChanged }
+            deadline = previous.deadline
+            scan = previous.scan
+        }
+        else
+        {
+            deadline = now().advanced(by: .seconds(3 * 60 * 60))
+            scan = EarthAvailabilityScan(access: access, transport: transport, request: request, limit: limit, progress: progress)
+        }
+        let (report, tileset) = try await scan.run(pauseRequested: pauseRequested, updates: updates)
+        try Task.checkCancellation()
+        if report.isPaused, now() >= deadline { throw EarthAcquisitionError.sourceChanged }
+        if now() < deadline, report.isPaused || report.status == .available || report.status == .detailUnavailable
+        {
+            if report.isPaused { pausedScan = (scan, request, deadline) }
+            else { checkedRoot = CheckedRoot(tileset: tileset, report: report, deadline: deadline) }
             expiration = Task
             { [weak self] in
                 do { try await Task.sleep(until: deadline, clock: .continuous) }
@@ -99,13 +128,14 @@ public actor EarthSourceAcquisition
 
     private func expireRoot(_ deadline: ContinuousClock.Instant)
     {
-        if checkedRoot?.deadline == deadline { discardRoot() }
+        if checkedRoot?.deadline == deadline || pausedScan?.deadline == deadline { discardRoot() }
     }
 
     private func discardRoot()
     {
         expiration?.cancel()
         expiration = nil
+        pausedScan = nil
         checkedRoot = nil
     }
 
@@ -147,7 +177,7 @@ public actor EarthSourceAcquisition
         guard previous.request == request else { throw EarthAcquisitionError.invalidArchive }
         if previous.state == .downloaded { return previous }
         let run = try index.begin(request: request)
-        var state = EarthAcquisitionTraversal(archives: archives, policy: request.detailPolicy, run: run, sourceRequests: previous.sourceRequests, downloadedTiles: previous.completedPayloadCount, downloadedBytes: previous.downloadedBytes)
+        var state = EarthAcquisitionTraversal(archives: archives, verifiedOnly: previous.verifiedOnly, policy: request.detailPolicy, run: run, sourceRequests: previous.sourceRequests, downloadedTiles: previous.completedPayloadCount, downloadedBytes: previous.downloadedBytes)
         do
         {
             try index.indexSources(archives)
@@ -177,6 +207,7 @@ public actor EarthSourceAcquisition
     private func visitMetadata(url: URL, checked: EarthTileset? = nil, parentTransform: simd_double4x4, inheritedRefine: String, depth: Int, selection: EarthRegionSelection, index: EarthAcquisitionIndex, state: inout EarthAcquisitionTraversal, progress: @Sendable (EarthCaptureProgress) -> Void) async throws
     {
         let id = access.identity(url)
+        if state.verifiedOnly, try !index.hasVerifiedMetadata(id) { throw EarthAcquisitionError.sourceChanged }
         guard depth < 64, state.activeMetadata.insert(id).inserted else { throw EarthImportError.invalidContent("Source tilesets contain a cycle or excessive nesting.") }
         defer { state.activeMetadata.remove(id) }
         try Task.checkCancellation()
@@ -209,13 +240,31 @@ public actor EarthSourceAcquisition
                 switch url.pathExtension.lowercased()
                 {
                     case "json":
+                        if state.verifiedOnly, try !index.hasVerifiedMetadata(access.identity(url))
+                        {
+                            let world = selected.transform
+                            let columns = [world.columns.0, world.columns.1, world.columns.2, world.columns.3]
+                            let omitted = EarthTileset.Tile(
+                                boundingVolume: tile.boundingVolume,
+                                geometricError: 0,
+                                transform: columns.flatMap { [$0.x, $0.y, $0.z, $0.w] },
+                                refine: "REPLACE",
+                                content: .init(uri: "metadata/\(access.identity(url)).json"),
+                                contents: nil,
+                                children: nil,
+                                implicitTiling: nil
+                            )
+                            try index.recordDetailException(omitted)
+                            state.skippedDetail = true
+                            continue
+                        }
                         try await visitMetadata(url: url, parentTransform: selected.transform, inheritedRefine: selected.refine, depth: depth + 1, selection: selection, index: index, state: &state, progress: progress)
                     case "glb":
                         let path = "tiles/\(access.identity(url)).glb"
                         let transform = selected.transform
                         let columns = [transform.columns.0, transform.columns.1, transform.columns.2, transform.columns.3]
                         let placement = EarthTileset.Tile(boundingVolume: tile.boundingVolume, geometricError: 0, transform: columns.flatMap { [$0.x, $0.y, $0.z, $0.w] }, refine: "REPLACE", content: .init(uri: path), contents: nil, children: nil, implicitTiling: nil)
-                        if selected.needsDetail, selected.children.isEmpty
+                        if selected.needsDetail, state.verifiedOnly || selected.children.isEmpty
                         {
                             guard state.policy != .strict else { throw EarthCaptureError.detailUnavailable }
                             try index.recordDetailException(placement)
@@ -294,6 +343,7 @@ public actor EarthSourceAcquisition
 private struct EarthAcquisitionTraversal
 {
     let archives: [EarthSourceArchive]
+    let verifiedOnly: Bool
     let policy: EarthDetailPolicy
     let run: Int
     var sourceRequests: Int

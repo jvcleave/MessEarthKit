@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.9.0
+
+- Pause a metadata check between requests and continue in the same session.
+  The new check prioritizes branches near the center of the selection.
+- Review a verified crop or keep the original bounds and download only
+  checked tiles at the requested detail. Restricted downloads use version 2
+  journals so earlier SDKs cannot resume them as unrestricted downloads.
 
 - Export four-level Voxel Grid cities as MESS Earth v4 or Compact v1 with
   Sampled Colors or Clay.
