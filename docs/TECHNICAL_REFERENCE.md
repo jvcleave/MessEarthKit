@@ -803,10 +803,18 @@ Optional solid or textured ground uses its own lit material. Other
 building appearances retain their previous lighting. The viewer controls
 lights, shadows and any replacement materials.
 
-Version 5 records the width and sRGB color, with 288 vertices and 144
+Versions 5 and 6 record the width and sRGB color, with 288 vertices and 144
 triangles per box. The optional ground adds four vertices and two
 triangles. Batch references follow the same box order as version 4.
-Older readers may reject version 5. Allow for the increased geometry
+New wireframe exports use version 6. The JSON field `wireframeBoxes`
+is Base64 of one 32-byte record per fitted box in ascending one-based
+box ID order. Each record contains eight little-endian Float32 values
+giving center XYZ and half-size XYZ in local meters, then the unit
+horizontal axis XZ. Up is +Y and the third axis is the first crossed
+with up. The 1 MiB metadata limit includes these records. Use
+`buildingBatches` to recover triangle order within each mesh. Ordinary
+viewers can use the baked surfaces directly. Version 5 has no records.
+Older SDK readers may reject version 6. Allow for the increased geometry
 when setting import limits.
 
 ### Compare building deliveries offline

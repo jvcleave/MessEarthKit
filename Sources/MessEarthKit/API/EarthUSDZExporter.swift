@@ -66,6 +66,10 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
     public internal(set) var buildingSettings: EarthUSDZBuildingSettings?
     public internal(set) var buildingBatches: [[EarthUSDZBoxReference]]?
 
+    /// Version 6, in one-based box ID order. Each record is eight little-endian Float32s
+    /// for center XYZ, half-size XYZ and horizontal unit axis XZ.
+    public internal(set) var wireframeBoxes: Data?
+
     var trianglesPerBox: Int { buildingSettings?.wireframe == nil ? 12 : EarthBuildingWireframe.trianglesPerBox }
     public var buildingBoxCount: Int? { optimization?.usesBuildingBoxes == true ? triangleCount / trianglesPerBox : nil }
     var buildingMeshCount: Int? { buildingBatches?.count ?? buildingBoxCount ?? footprintCount }
@@ -118,6 +122,14 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
                   buildingSettings.spatialBatches == (buildingBatches != nil) else { throw EarthUSDZExportError.sourceChanged }
         }
         else if buildingBatches != nil { throw EarthUSDZExportError.sourceChanged }
+        if let wireframeBoxes
+        {
+            guard formatVersion == 6, buildingSettings?.wireframe != nil,
+                  wireframeBoxes.count.isMultiple(of: 32), wireframeBoxes.count / 32 == buildingBoxCount
+            else { throw EarthUSDZExportError.sourceChanged }
+            try EarthBuildingWireframe.validate(wireframeBoxes)
+        }
+        else if formatVersion == 6 { throw EarthUSDZExportError.sourceChanged }
         try validateBatches()
         if optimization?.usesBuildingGeometry == true
         {
@@ -139,7 +151,7 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
         else if footprintCount != nil || incompleteFootprintCount != nil { throw EarthUSDZExportError.sourceChanged }
         else if optimization?.usesBuildingBoxes == true
         {
-            guard formatVersion == (buildingSettings?.wireframe != nil ? 5 : buildingSettings == nil ? 2 : 4), triangleCount >= trianglesPerBox,
+            guard formatVersion == (wireframeBoxes != nil ? 6 : buildingSettings?.wireframe != nil ? 5 : buildingSettings == nil ? 2 : 4), triangleCount >= trianglesPerBox,
                   let incompleteBoxCount, (0 ... triangleCount / trianglesPerBox).contains(incompleteBoxCount),
                   triangleCount % trianglesPerBox == (groundLayer == nil ? 0 : 2),
                   triangleCount / trianglesPerBox <= EarthBuildingBoxes.archiveCapacity,
@@ -507,7 +519,7 @@ public actor EarthUSDZExporter
                 triangles = (plan.buildingSettings?.wireframe == nil ? buildings.triangleCount : buildings.count * EarthBuildingWireframe.trianglesPerBox) + (plan.groundFace == nil ? 0 : 2)
             }
             var metadata = EarthUSDZExportMetadata(
-                formatVersion: plan.buildingSettings?.wireframe != nil ? 5 : plan.buildingSettings != nil ? 4 : plan.buildings == nil ? 1 : (plan.footprintCount == nil ? 2 : 3),
+                formatVersion: plan.buildingSettings?.wireframe != nil ? 6 : plan.buildingSettings != nil ? 4 : plan.buildings == nil ? 1 : (plan.footprintCount == nil ? 2 : 3),
                 sourceIdentifier: current.sourceIdentifier,
                 geographicOrigin: current.geographicOrigin,
                 captureIdentity: plan.identity,
@@ -532,6 +544,10 @@ public actor EarthUSDZExporter
                 lowCoverageFaceCount: bake?.lowCoverageFaceCount
             )
             metadata.buildingSettings = plan.buildingSettings
+            if plan.buildingSettings?.wireframe != nil, let buildings = plan.buildings
+            {
+                metadata.wireframeBoxes = EarthBuildingWireframe.records(buildings.boxes)
+            }
             metadata.buildingBatches = plan.sheets?.map
             { sheet in
                 sheet.tiles.map { EarthUSDZBoxReference(box: $0.box.id, group: $0.box.group) }

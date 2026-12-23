@@ -636,7 +636,11 @@ func groundProjectionKeepsRotatedStreetColorsAndExcludesRoofs(extend: Bool) thro
             let ground = try #require(result.meshes.first { $0.name == "Ground" })
             if let wire = settings.wireframe
             {
-                #expect(metadata.formatVersion == 5)
+                #expect(metadata.formatVersion == 6)
+                #expect(metadata.wireframeBoxes?.count == 3 * 32)
+                var invalid = metadata
+                invalid.wireframeBoxes = Data(count: 3 * 32)
+                #expect(throws: EarthUSDZExportError.self) { try invalid.validate() }
                 #expect(result.triangleCount == 434)
                 #expect(metadata.vertexCount == 868)
                 for box in boxes

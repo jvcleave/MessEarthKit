@@ -1,3 +1,4 @@
+import Foundation
 import simd
 
 /// A 3 × 3 × 3 grid with the center and six face centers removed.
@@ -6,6 +7,36 @@ import simd
 enum EarthBuildingWireframe
 {
     static let trianglesPerBox = 144
+
+    static func records(_ boxes: [EarthBuildingBoxes.Box]) -> Data
+    {
+        var data = Data(capacity: boxes.count * 32)
+        for box in boxes
+        {
+            let c = box.center, h = box.halfSize
+            for value in [c.x, c.y, c.z, h.x, h.y, h.z, box.axis.x, box.axis.z]
+            {
+                withUnsafeBytes(of: value.bitPattern.littleEndian) { data.append(contentsOf: $0) }
+            }
+        }
+        return data
+    }
+
+    static func validate(_ records: Data) throws
+    {
+        try records.withUnsafeBytes
+        { bytes in
+            for offset in stride(from: 0, to: records.count, by: 32)
+            {
+                func value(_ i: Int) -> Float
+                { Float(bitPattern: UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: offset + i * 4, as: UInt32.self))) }
+                let axis = SIMD2(value(6), value(7))
+                guard (0 ..< 8).allSatisfy({ value($0).isFinite }),
+                      min(value(3), value(4), value(5)) > 0, abs(simd_length_squared(axis) - 1) < 0.00001
+                else { throw EarthUSDZExportError.sourceChanged }
+            }
+        }
+    }
 
     static func mesh(id: Int, name: String, indices: [Int], boxes: [EarthBuildingBoxes.Box], style: EarthUSDZBuildingSettings.Wireframe) throws -> EarthMesh
     {
