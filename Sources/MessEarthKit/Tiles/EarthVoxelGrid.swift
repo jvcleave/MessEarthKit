@@ -22,6 +22,7 @@ final class EarthVoxelGrid
 
     init(request: EarthDownloadRequest, settings: EarthVoxelGridSettings) throws
     {
+        if case let .solid(rgb) = settings.appearance, rgb > 0xFFFFFF { throw EarthUSDZExportError.invalidOptions }
         self.settings = settings
         let angle = request.rotationDegrees * .pi / 180
         axes = simd_double3x3(SIMD3(cos(angle), 0, sin(angle)), SIMD3(0, 1, 0), SIMD3(-sin(angle), 0, cos(angle)))

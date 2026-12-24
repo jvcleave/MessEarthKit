@@ -6,7 +6,7 @@ models on macOS. Load a local tileset or GLB, acquire Google Photorealistic
 GLB, USDZ, offline `.messearth` packages or lossless
 [Compact v1 cities](docs/TECHNICAL_REFERENCE.md#experimental-compact-v1-export).
 Both city formats support [Voxel Grid](docs/TECHNICAL_REFERENCE.md#voxel-grid-cities)
-with sampled colors or clay and four spatial detail levels.
+with sampled colors or a solid color and four spatial detail levels.
 
 The library returns geometry, materials, images and placement data. Your
 application manages file authorization, rendering and the lifetime of each

@@ -8,9 +8,47 @@ public struct EarthVoxelGridSettings: Codable, Equatable, Sendable
         case one = 1, two = 2, four = 4, eight = 8, sixteen = 16
     }
 
-    public enum Appearance: String, Codable, Sendable
+    public enum Appearance: RawRepresentable, Codable, Equatable, Sendable
     {
-        case sampledColors, clay
+        case sampledColors
+        /// Opaque, packed 0xRRGGBB in sRGB.
+        case solid(sRGB: UInt32)
+        /// Preserve the original linear base color in existing files and jobs.
+        case clay
+
+        public init?(rawValue: String)
+        {
+            switch rawValue
+            {
+                case "sampledColors": self = .sampledColors
+                case "clay": self = .clay
+                default:
+                    let digits = rawValue.dropFirst(6)
+                    guard rawValue.hasPrefix("solid_"), digits.utf8.count == 6,
+                          digits.allSatisfy(\.isHexDigit), let rgb = UInt32(digits, radix: 16) else { return nil }
+                    self = .solid(sRGB: rgb)
+            }
+        }
+
+        public var rawValue: String
+        {
+            switch self
+            {
+                case .sampledColors: "sampledColors"
+                case .clay: "clay"
+                case let .solid(rgb): String(format: "solid_%06X", rgb)
+            }
+        }
+
+        var baseColor: SIMD4<Float>
+        {
+            switch self
+            {
+                case .sampledColors: SIMD4(repeating: 1)
+                case .clay: SIMD4(0.78, 0.71, 0.62, 1)
+                case let .solid(rgb): EarthUSDZBuildingSettings.linearColor(rgb)
+            }
+        }
     }
 
     public let size: Size

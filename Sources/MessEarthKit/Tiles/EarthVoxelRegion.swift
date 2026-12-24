@@ -154,7 +154,7 @@ struct EarthVoxelRegion
         var writer = try EarthAssetPageWriter(regionID: id, level: step == 8 ? .overview : .detail, maximumBytes: EarthAssetCatalog.maximumPackBytes)
         try writer.append(
             meshID: id,
-            baseColor: sampled ? SIMD4(repeating: 1) : SIMD4(0.78, 0.71, 0.62, 1),
+            baseColor: settings.appearance.baseColor,
             isDoubleSided: false,
             width: 0,
             height: 0,

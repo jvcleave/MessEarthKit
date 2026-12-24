@@ -715,7 +715,22 @@ func groundProjectionKeepsRotatedStreetColorsAndExcludesRoofs(extend: Bool) thro
     }
 }
 
-@Test func voxelGridReopensColoredAndClayUSDZ() async throws
+@Test func voxelAppearancePreservesExistingMetadata() throws
+{
+    let decoder = JSONDecoder()
+    let legacy = Data(#"{"size":4,"appearance":"clay"}"#.utf8)
+    let grid = try decoder.decode(EarthVoxelGridSettings.self, from: legacy)
+    #expect(grid.appearance == .clay)
+    #expect(grid.appearance.baseColor == SIMD4<Float>(0.78, 0.71, 0.62, 1))
+    let encoded = try JSONEncoder().encode(EarthVoxelGridSettings.Appearance.solid(sRGB: 0x0080FF))
+    #expect(String(decoding: encoded, as: UTF8.self) == #""solid_0080FF""#)
+    for value in ["solid_FFFFF", "solid_1000000", "solid_+12345", "solid_RRGGBB"]
+    {
+        #expect(EarthVoxelGridSettings.Appearance(rawValue: value) == nil)
+    }
+}
+
+@Test func voxelGridReopensColoredAndSolidUSDZ() async throws
 {
     let parent = try preparationParent()
     defer { try? FileManager.default.removeItem(at: parent) }
@@ -727,7 +742,7 @@ func groundProjectionKeepsRotatedStreetColorsAndExcludesRoofs(extend: Bool) thro
     let identity = try EarthCaptureIdentity(locationName: "Grid", request: raw.request, detailName: "Standard")
     let exporter = EarthUSDZExporter()
     var counts = Set<Int>()
-    for appearance in [EarthVoxelGridSettings.Appearance.sampledColors, .clay]
+    for appearance in [EarthVoxelGridSettings.Appearance.sampledColors, .solid(sRGB: 0x0080FF), .clay]
     {
         let grid = EarthVoxelGridSettings(size: .four, appearance: appearance)
         let plan = try await exporter.preflight(collection: collection, destination: profile, options: grid.options, optimization: .init(voxelGrid: grid), identity: identity)
@@ -738,6 +753,11 @@ func groundProjectionKeepsRotatedStreetColorsAndExcludesRoofs(extend: Bool) thro
         #expect(metadata.buildingBoxCount == nil && metadata.formatVersion == 7)
         let reopened = try await EarthUSDZExportReader().read(fileURL: file)
         #expect(reopened.materials.allSatisfy { !$0.isUnlit && ($0.baseColorTexture != nil) == (appearance == .sampledColors) })
+        if case .solid = appearance
+        {
+            let material = try #require(reopened.materials.first)
+            #expect(simd_distance(material.baseColor, SIMD4(0, 0.21586, 1, 1)) < 0.001)
+        }
         counts.insert(reopened.triangleCount)
         var invalid = metadata
         invalid.voxelCount = -1
@@ -764,7 +784,7 @@ func groundProjectionKeepsRotatedStreetColorsAndExcludesRoofs(extend: Bool) thro
     await #expect(throws: CancellationError.self) { try await task.value }
     #expect(!FileManager.default.fileExists(atPath: cancelled.path))
     #expect(try !FileManager.default.contentsOfDirectory(atPath: parent.path).contains { $0.hasSuffix(".partial") })
-    for appearance in [EarthVoxelGridSettings.Appearance.sampledColors, .clay]
+    for appearance in [EarthVoxelGridSettings.Appearance.sampledColors, .solid(sRGB: 0x0080FF), .clay]
     {
         let settings = EarthVoxelGridSettings(size: .sixteen, appearance: appearance)
         let base = parent.appendingPathComponent(appearance.rawValue)
@@ -784,7 +804,8 @@ func groundProjectionKeepsRotatedStreetColorsAndExcludesRoofs(extend: Bool) thro
                 let page = try catalog.decode(pack[slice.range], packByteCount: pack.count, regionID: region.id, level: level)
                 let draw = try #require(page.draws.first)
                 #expect(page.draws.count == 1 && draw.meshID == region.id && draw.pixels.isEmpty)
-                #expect(draw.baseColor == (appearance == .clay ? SIMD4(0.78, 0.71, 0.62, 1) : SIMD4(repeating: 1)))
+                #expect(draw.baseColor == appearance.baseColor)
+                if case .solid = appearance { #expect(simd_distance(draw.baseColor, SIMD4(0, 0.21586, 1, 1)) < 0.00001) }
                 triangles[level.rawValue] += draw.triangleCount
             }
         }

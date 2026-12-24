@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Choose a solid sRGB color for USDZ, MESS Earth and Compact voxel grids.
+  Older Clay metadata retains its original color.
+
 ## 1.9.0
 
 - Pause a metadata check between requests and continue in the same session.

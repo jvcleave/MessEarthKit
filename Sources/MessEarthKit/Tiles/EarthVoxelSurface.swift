@@ -68,7 +68,7 @@ struct EarthVoxelSurface: Sendable
             let png = try EarthTextureRaster.png(pixels: colors.withUnsafeBytes { Data($0) }, outputWidth: Self.side, outputHeight: Self.side)
             texture = EarthTexture(encodedImage: png, mimeType: "image/png", width: Self.side, height: Self.side, wrapS: .clampToEdge, wrapT: .clampToEdge, usesNearestMagnification: false, usesNearestMinification: false, mipmapFilter: .none)
         }
-        let material = EarthMaterial(name: sampled ? "Sampled Colors" : "Clay", baseColor: sampled ? SIMD4(repeating: 1) : SIMD4(0.78, 0.71, 0.62, 1), baseColorTexture: texture, metallic: 0, roughness: 0.92, isUnlit: false, isDoubleSided: false, alphaMode: .opaque, alphaCutoff: 0.5)
+        let material = EarthMaterial(name: sampled ? "Sampled Colors" : settings.appearance == .clay ? "Clay" : "Solid", baseColor: settings.appearance.baseColor, baseColorTexture: texture, metallic: 0, roughness: 0.92, isUnlit: false, isDoubleSided: false, alphaMode: .opaque, alphaCutoff: 0.5)
         return (mesh, material)
     }
 }

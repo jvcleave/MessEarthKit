@@ -35,7 +35,7 @@ do
         let arguments = CommandLine.arguments
         guard arguments.count == 7, let meters = Int(arguments[4]), let size = EarthVoxelGridSettings.Size(rawValue: meters),
               let appearance = EarthVoxelGridSettings.Appearance(rawValue: arguments[5])
-        else { throw EarthImportError.invalidContent("Expected source-folder prepared-folder 1|2|4|8|16 sampledColors|clay new.messearthcompact|new.messearth") }
+        else { throw EarthImportError.invalidContent("Expected source-folder prepared-folder 1|2|4|8|16 sampledColors|solid_RRGGBB new.messearthcompact|new.messearth") }
         let source = try await EarthSourceArchive.open(directoryURL: URL(fileURLWithPath: arguments[2], isDirectory: true))
         let collection = try await EarthPreparedCollection.open(directoryURL: URL(fileURLWithPath: arguments[3], isDirectory: true))
         guard try await collection.matchesSource(source) else { throw EarthPreparationError.sourceChanged }

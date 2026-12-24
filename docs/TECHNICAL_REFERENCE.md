@@ -487,7 +487,7 @@ origin. The caller supplies the matching dimensions and rotation. To
 validate a saved archive against the preparation, use `matchesSource(_:)`.
 
 The offline probe accepts a saved source, matching complete preparation,
-native size in meters, appearance (`sampledColors` or `clay`) and output.
+native size in meters, appearance (`sampledColors` or `solid_RRGGBB`) and output.
 
 ```sh
 scratch="$HOME/Library/Developer/Xcode/DerivedData/MessEarthKit/swiftpm"
@@ -507,7 +507,7 @@ rotated regions bisect edge bands to keep exact world bounds. A sparse
 or narrow region can retain fine detail even at a coarse level.
 
 Pages contain one opaque draw with no images. Sampled Colors uses linear
-vertex colors. Clay uses a uniform warm base color. The writer removes
+vertex colors. Solid uses the selected linear base color. The writer removes
 shared faces within each region and retains boundary faces to close each
 region independently. These faces can increase Native triangle counts over
 USDZ. Adjacent levels can show steps where they meet. The manifest uses
@@ -875,7 +875,9 @@ when setting import limits.
 ### Voxel Grid USDZ
 
 Use a complete prepared capture with its matching identity. Both styles
-produce lit surfaces. Choose `.clay` to omit the color textures.
+produce lit surfaces. Choose `.solid(sRGB: 0x0080FF)` for a uniform opaque
+color without textures. Appearance is stored as `solid_0080FF` in this
+example. Existing `clay` values keep their original material.
 
 ```swift
 let grid = EarthVoxelGridSettings(size: .four, appearance: .sampledColors)
@@ -895,8 +897,8 @@ interiors empty. Walls, trees and terrain participate. Separate objects
 may merge within a cell. There is no building detection or ground plane.
 
 Sampled Colors averages surface samples in linear light by clipped area.
-Each visible cell maps to one texel on a 128 × 128 PNG. Clay uses a
-single warm matte color. Masked surfaces use the sampled alpha cutoff.
+Each visible cell maps to one texel on a 128 × 128 PNG. Solid converts the
+selected 24-bit sRGB value to linear light. Masked surfaces use the sampled alpha cutoff.
 Blended source materials are unsupported. Version 7 metadata retains
 `optimization.voxelGrid` and `voxelCount` (cells with exposed faces).
 Each layer contains one mesh for up to 16,384 such cells. The optimization
