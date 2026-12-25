@@ -998,6 +998,24 @@ the packed sRGB integer and zero dimensions. Textured ground records
 the observed pixel count before filling. The unchanged `source` fields
 describe the original building delivery. Ground disabled retains version 1.
 
+### Building identity in a standalone city
+
+New building deliveries include `buildingLayout` inside the v4 city manifest.
+Compact includes the same manifest bytes. The existing manifest size limit
+and digest cover the entire layout. No neighboring files are needed to
+interpret the city. The comparison folder's separate index also describes
+the USDZ and texture placements.
+
+Layout version 1 declares fixed geometry. The `regions` array lists building
+regions in catalog order, each with its numeric `id` and a `city` array.
+Entry zero corresponds to mesh ID 1. Each entry lists ordered integer
+`box` and `group` pairs, one per 24 vertices and 12 triangles. Both ID
+spaces start at one and are contiguous. Each box occurs once. A building
+group may span sheets within one region. The remaining regions are
+ground, in `groundRegionIDs` order. Each contains one horizontal quad.
+Within a region, draw order, vertex bytes and index bytes stay identical
+across all levels. A missing layout makes no claim about building identity.
+
 ### Convert a delivered static GLB
 
 Call `EarthStaticGLBUSDZConverter.write(_:name:destination:)` on an import

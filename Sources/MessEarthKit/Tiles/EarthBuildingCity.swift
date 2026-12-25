@@ -16,6 +16,41 @@ struct EarthBuildingCity
         case ground(EarthBuildingGroundPlane.Surface)
     }
 
+    /// Reuse the city catalog's page digests and the compact wrapper's
+    /// embedded manifest. Only the ordered tile identities travel with it.
+    private struct IndexedCity: Encodable
+    {
+        struct Layout: Encodable
+        {
+            struct Reference: Encodable
+            {
+                let box: Int
+                let group: Int
+            }
+
+            struct Region: Encodable
+            {
+                let id: Int
+                let city: [[Reference]]
+            }
+
+            let version = 1
+            let regions: [Region]
+            let groundRegionIDs: [Int]
+        }
+
+        private enum Keys: String, CodingKey { case buildingLayout }
+        let manifest: EarthAssetCatalog.Manifest
+        let layout: Layout
+
+        func encode(to encoder: any Encoder) throws
+        {
+            try manifest.encode(to: encoder)
+            var fields = encoder.container(keyedBy: Keys.self)
+            try fields.encode(layout, forKey: .buildingLayout)
+        }
+    }
+
     func write(name: String, staging: URL, output: URL) throws
     {
         let manager = FileManager.default
@@ -42,7 +77,7 @@ struct EarthBuildingCity
             entries.append(try makeRegion(id: id, content: .ground(surface), pages: pages, compactPages: compactPages))
         }
         let origin = metadata.geographicOrigin
-        let manifest = try EarthAssetCatalog.encode(
+        let base = try EarthAssetCatalog.encode(
             sourceSHA256: metadata.sourceIdentifier,
             coversEntireSource: true,
             origin: SIMD3(origin.latitude, origin.longitude, origin.ellipsoidHeight),
@@ -53,6 +88,19 @@ struct EarthBuildingCity
             regions: entries,
             expandedCity: true
         )
+        let mapped = try regions.enumerated().map
+        { index, region in
+            try Task.checkCancellation()
+            let sheets = region.pages.map
+            { sheet in
+                sheet.tiles.map { IndexedCity.Layout.Reference(box: $0.box.id, group: $0.box.group) }
+            }
+            return IndexedCity.Layout.Region(id: index + 1, city: sheets)
+        }
+        let layout = IndexedCity.Layout(regions: mapped, groundRegionIDs: ground?.record.cityRegionIDs ?? [])
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let manifest = try encoder.encode(IndexedCity(manifest: EarthAssetCatalog(manifestData: base).manifest, layout: layout))
         let catalog = try EarthAssetCatalog(manifestData: manifest)
         let filename = name + ".messearth"
         try EarthAssetCity.assemble(catalog, manifest: manifest, name: filename, source: pages, output: folder(output, filename))

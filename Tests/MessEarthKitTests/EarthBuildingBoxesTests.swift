@@ -541,6 +541,21 @@ func extrudedFootprintsCloseConcaveAndCourtyardRoofs(courtyard: Bool) throws
     let reference = output.appendingPathComponent("Grid.messearth")
     let compact = try checkCompactCity(output.appendingPathComponent("Grid.messearthcompact"), reference: reference)
     let catalog = compact.city
+    func checkLayout(_ package: EarthCompactCatalog, ground: [Int]) throws
+    {
+        let fields = try #require(JSONSerialization.jsonObject(with: package.cityManifest) as? [String: Any])
+        let layout = try #require(fields["buildingLayout"] as? [String: Any])
+        #expect(layout["version"] as? Int == 1)
+        #expect(layout["groundRegionIDs"] as? [Int] == ground)
+        let regions = try #require(layout["regions"] as? [[String: Any]])
+        try #require(regions.count == 1)
+        #expect(regions[0]["id"] as? Int == 1)
+        let sheets = try #require(regions[0]["city"] as? [[[String: Int]]])
+        try #require(sheets.count == 1)
+        #expect(sheets[0].compactMap { $0["box"] }.sorted() == [1, 2, 3])
+        #expect(sheets[0].compactMap { $0["group"] }.sorted() == [1, 2, 3])
+    }
+    try checkLayout(compact, ground: [])
     #expect(catalog.bounds.minimum == original.bounds.minimum && catalog.bounds.maximum == original.bounds.maximum)
     #expect(catalog.manifest.attributions == original.attributions)
     let slice = try catalog.slice(1, level: .native)
@@ -558,6 +573,7 @@ func extrudedFootprintsCloseConcaveAndCourtyardRoofs(courtyard: Bool) throws
     )
     let withGround = try checkCompactCity(grounded.appendingPathComponent("Streets.messearthcompact"), reference: grounded.appendingPathComponent("Streets.messearth"))
     #expect(withGround.city.manifest.regions.count == 2)
+    try checkLayout(withGround, ground: [2])
     let floor = try withGround.city.region(2)
     #expect(floor.bounds.minimum == SIMD3<Float>(-1024, 0, -1024))
     #expect(floor.bounds.maximum == SIMD3<Float>(1024, 0, 1024))
