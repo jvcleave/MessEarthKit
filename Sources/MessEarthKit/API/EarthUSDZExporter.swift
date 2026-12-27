@@ -32,15 +32,6 @@ public struct EarthUSDZExportPlan: Sendable
                 case let .heightfield(field): field.layerCount
             }
         }
-
-        func layer(_ index: Int, bake: EarthBuildingBake?) throws -> (EarthMesh, EarthMaterial)
-        {
-            switch self
-            {
-                case let .voxels(grid): try grid.layer(index)
-                case let .heightfield(field): (try field.mesh(layer: index), try field.material(bake: bake))
-            }
-        }
     }
 
     let surface: Surface?
@@ -100,6 +91,8 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
     public internal(set) var heightfieldWireNodeCount: Int?
     /// Version 11 counts horizontal contour segments before sweeping the beams.
     public internal(set) var heightfieldContourSegmentCount: Int?
+    /// Version 12 splits the terraced surface into bounded geometry layers.
+    public internal(set) var heightfieldTerraceLayerCount: Int?
     public internal(set) var buildingSettings: EarthUSDZBuildingSettings?
     public internal(set) var buildingBatches: [[EarthUSDZBoxReference]]?
 
@@ -119,6 +112,7 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
 
     var layerIDs: [Int]
     {
+        if let count = heightfieldTerraceLayerCount { return Array(1 ... count) }
         if let count = heightfieldContourSegmentCount { return Array(1 ... (1 + (count - 1) / EarthHeightfieldContours.batch)) }
         if let count = heightfieldWireNodeCount { return Array(1 ... (1 + (count - 1) / EarthHeightfieldWireframe.batch)) }
         if optimization?.heightfield != nil { return [1] }
@@ -163,6 +157,7 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
                   buildingSettings.spatialBatches == (buildingBatches != nil) else { throw EarthUSDZExportError.sourceChanged }
         }
         else if buildingBatches != nil { throw EarthUSDZExportError.sourceChanged }
+        guard (heightfieldTerraceLayerCount != nil) == (optimization?.heightfield?.terraceStepMeters != nil) else { throw EarthUSDZExportError.sourceChanged }
         guard (heightfieldContourSegmentCount != nil) == (optimization?.heightfield?.contours != nil) else { throw EarthUSDZExportError.sourceChanged }
         guard (heightfieldWireNodeCount != nil) == (optimization?.heightfield?.wireframe != nil) else { throw EarthUSDZExportError.sourceChanged }
         if let wireframeBoxes
@@ -206,13 +201,22 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
             try field.validate()
             guard formatVersion == field.formatVersion, let captureIdentity, preparationComplete, coversEntireSource, maximumErrorMeters == 0,
                   glbDestinationProfile == nil, buildingGroundMeters == nil, incompleteBoxCount == nil,
-                  options == field.options, triangleCount > 0, triangleCount.isMultiple(of: 2), vertexCount >= 4
+                  options == field.options, triangleCount >= 2, vertexCount >= 4,
+                  field.terraceStepMeters != nil || triangleCount.isMultiple(of: 2)
             else { throw EarthUSDZExportError.sourceChanged }
             let spacing = Double(field.spacing.rawValue)
             let columns = Int(captureIdentity.request.widthMeters / spacing)
             let rows = Int(captureIdentity.request.depthMeters / spacing)
             let capacity = (columns + 1) * (rows + 1)
-            if let segments = heightfieldContourSegmentCount
+            if let layers = heightfieldTerraceLayerCount
+            {
+                guard columns > 0, rows > 0, layers > 0, layers <= columns * rows * 2,
+                      layers <= (Int(UInt16.max) - 3) / 2,
+                      vertexCount <= layers * EarthHeightfieldTerraces.maximumLayerVertices,
+                      vertexCount >= layers * 3, triangleCount <= vertexCount, vertexCount <= triangleCount * 3
+                else { throw EarthUSDZExportError.sourceChanged }
+            }
+            else if let segments = heightfieldContourSegmentCount
             {
                 guard columns > 0, rows > 0, segments > 0,
                       (segments - 1) / EarthHeightfieldContours.batch < (Int(UInt16.max) - 2) / 2,
@@ -389,7 +393,8 @@ public actor EarthUSDZExporter
         if let settings = optimization?.heightfield, let sampler
         {
             let field = try sampler.heightfield(settings)
-            guard 1 + field.layerCount * 2 < Int(UInt16.max) else { throw EarthUSDZExportError.requirements(["Choose a coarser spacing or larger contour interval for this many Heightfield layers."]) }
+            let members = 1 + field.layerCount * 2 + (options.includeTextures ? 1 : 0)
+            guard members < Int(UInt16.max) else { throw EarthUSDZExportError.requirements(["Choose a coarser grid, larger step height or larger contour interval for this many Heightfield layers."]) }
             issues += try EarthGLBExporter.requirementIssues(field.estimate(), profile: destination)
             surface = .heightfield(field)
         }
@@ -577,6 +582,10 @@ public actor EarthUSDZExporter
             }
             if let surface = plan.surface
             {
+                // Bake one shared projection or ramp for all heightfield layers.
+                let fieldMaterial: EarthMaterial?
+                if case let .heightfield(field) = surface { fieldMaterial = try field.material(bake: bake) }
+                else { fieldMaterial = nil }
                 for layer in 0 ..< surface.layerCount
                 {
                     try Task.checkCancellation()
@@ -585,7 +594,16 @@ public actor EarthUSDZExporter
                     let appearance = staging.appendingPathComponent(stem + ".usda")
                     try autoreleasepool
                     {
-                        let (mesh, material) = try surface.layer(layer, bake: bake)
+                        let mesh: EarthMesh, material: EarthMaterial
+                        switch surface
+                        {
+                            case let .heightfield(field):
+                                guard let fieldMaterial else { throw EarthUSDZExportError.sourceChanged }
+                                mesh = try field.mesh(layer: layer)
+                                material = fieldMaterial
+                            case let .voxels(grid):
+                                (mesh, material) = try grid.layer(layer)
+                        }
                         let count = try EarthUSDZGeometry.write([mesh], options: plan.options, fileURL: geometry)
                         vertices = try EarthCaptureGeometryEstimate.sum(vertices, count)
                         triangles += mesh.triangleIndices.count / 3
@@ -704,6 +722,7 @@ public actor EarthUSDZExporter
             metadata.voxelCount = plan.voxelCount
             if case let .heightfield(field) = plan.surface
             {
+                if plan.optimization?.heightfield?.terraceStepMeters != nil { metadata.heightfieldTerraceLayerCount = field.layerCount }
                 metadata.heightfieldWireNodeCount = field.wireNodeCount
                 metadata.heightfieldContourSegmentCount = field.contourSegmentCount
             }

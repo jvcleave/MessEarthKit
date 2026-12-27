@@ -1,6 +1,6 @@
 import Foundation
 
-/// A lit sheet, grid or set of contour lines sampled in the rotated capture frame. Empty neighborhoods stay open.
+/// A lit continuous or terraced sheet, grid or set of contour lines sampled in the rotated capture frame. Empty neighborhoods stay open.
 public struct EarthHeightfieldSettings: Codable, Equatable, Sendable
 {
     public enum Spacing: Int, CaseIterable, Codable, Sendable
@@ -42,6 +42,9 @@ public struct EarthHeightfieldSettings: Codable, Equatable, Sendable
         }
     }
 
+    /// Vertical spacing before relief scaling. Omit for a continuous surface.
+    public static let terraceSteps = [1, 2, 5, 10, 20, 50]
+    public var terraceStepMeters: Int?
     public var spacing: Spacing
     /// Scale relief above the lowest sampled elevation. 100 preserves sampled heights.
     public var heightPercent: Int
@@ -52,7 +55,7 @@ public struct EarthHeightfieldSettings: Codable, Equatable, Sendable
     public var wireframe: EarthUSDZWireframeSettings?
     public var contours: Contours?
 
-    public init(spacing: Spacing = .eight, heightPercent: Int = 100, solidSRGB: UInt32? = nil, texture: Texture? = nil, wireframe: EarthUSDZWireframeSettings? = nil, contours: Contours? = nil)
+    public init(spacing: Spacing = .eight, heightPercent: Int = 100, solidSRGB: UInt32? = nil, texture: Texture? = nil, wireframe: EarthUSDZWireframeSettings? = nil, contours: Contours? = nil, terraceStepMeters: Int? = nil)
     {
         self.spacing = spacing
         self.heightPercent = heightPercent
@@ -60,10 +63,15 @@ public struct EarthHeightfieldSettings: Codable, Equatable, Sendable
         self.texture = texture
         self.wireframe = wireframe
         self.contours = contours
+        self.terraceStepMeters = terraceStepMeters
     }
 
     public func validate() throws
     {
+        if let terraceStepMeters
+        {
+            guard lines == nil, Self.terraceSteps.contains(terraceStepMeters) else { throw EarthUSDZExportError.invalidOptions }
+        }
         if let contours
         {
             guard solidSRGB == nil, texture == nil, wireframe == nil, Contours.intervals.contains(contours.intervalMeters)
@@ -84,6 +92,7 @@ public struct EarthHeightfieldSettings: Codable, Equatable, Sendable
 
     var formatVersion: Int
     {
+        if terraceStepMeters != nil { return 12 }
         if contours != nil { return 11 }
         if wireframe != nil { return 10 }
         return texture == nil ? 8 : 9

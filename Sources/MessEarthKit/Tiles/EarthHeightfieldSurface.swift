@@ -8,6 +8,7 @@ struct EarthHeightfieldSurface: Sendable
     private enum Geometry: Sendable
     {
         case sheet(EarthMesh)
+        case terraces(EarthHeightfieldTerraces)
         case grid(EarthHeightfieldWireframe)
         case contours(EarthHeightfieldContours)
     }
@@ -30,6 +31,7 @@ struct EarthHeightfieldSurface: Sendable
 
     var layerCount: Int
     {
+        if case let .terraces(terraces) = geometry { return terraces.layerCount }
         if let count = contourSegmentCount { return 1 + (count - 1) / EarthHeightfieldContours.batch }
         return 1 + ((wireNodeCount ?? 1) - 1) / EarthHeightfieldWireframe.batch
     }
@@ -39,6 +41,7 @@ struct EarthHeightfieldSurface: Sendable
         switch geometry
         {
             case let .sheet(mesh): mesh
+            case let .terraces(terraces): try terraces.mesh(layer: layer)
             case let .grid(grid): try grid.mesh(layer: layer)
             case let .contours(lines): try lines.mesh(layer: layer)
         }
@@ -50,11 +53,17 @@ struct EarthHeightfieldSurface: Sendable
         {
             case let .grid(grid): return try grid.estimate()
             case let .contours(lines): return try lines.estimate()
-            case let .sheet(mesh):
-                let width = projection?.width ?? (settings.solidSRGB == nil ? Self.ramp.count : 0)
-                let height = projection?.height ?? 1
-                return try EarthCaptureGeometryEstimate(vertices: mesh.vertices.count, indices: mesh.triangleIndices.count, textureBytes: width * height * 4, textureDimension: max(width, height))
+            case .sheet, .terraces: break
         }
+        let width = projection?.width ?? (settings.solidSRGB == nil ? Self.ramp.count : 0)
+        let height = projection?.height ?? 1
+        var estimate = try EarthCaptureGeometryEstimate(textureBytes: width * height * 4, textureDimension: max(width, height))
+        for layer in 0 ..< layerCount
+        {
+            let mesh = try mesh(layer: layer)
+            estimate = try estimate.adding(.init(vertices: mesh.vertices.count, indices: mesh.triangleIndices.count))
+        }
+        return estimate
     }
 
     init(grid: EarthBuildingGrid, width: Int, depth: Int, step: Double, east: SIMD2<Double>, south: SIMD2<Double>, settings: EarthHeightfieldSettings) throws
@@ -138,6 +147,7 @@ struct EarthHeightfieldSurface: Sendable
 
         let empty = EarthUSDZExportError.requirements(["No complete Heightfield cells. Try a smaller spacing or a different area."])
         guard let low = heights.values.min(), let high = heights.values.max() else { throw empty }
+        let slice = settings.contours != nil || settings.terraceStepMeters != nil
         var connections = EarthHeightfieldWireframe.Connections()
         var lookup = [Int: UInt32]()
         var positions = [SIMD3<Float>](), normals = [SIMD3<Float>](), coordinates = [SIMD2<Float>]()
@@ -149,7 +159,7 @@ struct EarthHeightfieldSurface: Sendable
             let x = Double(id % columns) - Double(columns - 1) / 2
             let z = Double(id / columns) - Double(rows - 1) / 2
             let p = (east * x + south * z) * spacing
-            let y = settings.contours != nil || settings.heightPercent == 100 ? height : low + (height - low) * (Float(settings.heightPercent) / 100)
+            let y = slice || settings.heightPercent == 100 ? height : low + (height - low) * (Float(settings.heightPercent) / 100)
             guard y.isFinite else { throw EarthUSDZExportError.sourceChanged }
             positions.append(SIMD3(Float(p.x), y, Float(p.y)))
             lookup[id] = index
@@ -159,22 +169,21 @@ struct EarthHeightfieldSurface: Sendable
                 return index
             }
             if settings.contours != nil { return index }
-            normals.append(.zero)
+            if !slice { normals.append(.zero) }
             if settings.texture != nil
             {
                 coordinates.append(SIMD2(Float(id % columns) / Float(columns - 1), Float(id / columns) / Float(rows - 1)))
             }
-            else
+            else if !slice
             {
-                let fraction = high > low ? (height - low) / (high - low) : 0
-                coordinates.append(SIMD2((0.5 + fraction * Float(Self.ramp.count - 1)) / Float(Self.ramp.count), 0.5))
+                coordinates.append(Self.rampUV(high > low ? (height - low) / (high - low) : 0))
             }
             return index
         }
         func triangle(_ a: UInt32, _ b: UInt32, _ c: UInt32)
         {
             indices.append(contentsOf: [a, b, c])
-            if settings.contours != nil { return }
+            if slice { return }
             let p = positions[Int(a)]
             let n = simd_cross(positions[Int(b)] - p, positions[Int(c)] - p)
             normals[Int(a)] += n
@@ -218,6 +227,19 @@ struct EarthHeightfieldSurface: Sendable
             geometry = .contours(try EarthHeightfieldContours(positions: positions, indices: indices, minimum: low, heightPercent: settings.heightPercent, style: contours))
             return
         }
+        if let step = settings.terraceStepMeters
+        {
+            geometry = .terraces(try EarthHeightfieldTerraces(
+                positions: positions,
+                indices: indices,
+                coordinates: coordinates,
+                minimum: low,
+                maximum: high,
+                step: step,
+                heightPercent: settings.heightPercent
+            ))
+            return
+        }
         var vertices = [EarthVertex]()
         vertices.reserveCapacity(positions.count)
         for i in positions.indices
@@ -254,6 +276,11 @@ struct EarthHeightfieldSurface: Sendable
         }
         let name = settings.texture != nil ? "Textured Heightfield" : texture == nil ? "Solid" : "Height Gradient"
         return EarthMaterial(name: name, baseColor: EarthUSDZBuildingSettings.linearColor(settings.solidSRGB ?? 0xFFFFFF), baseColorTexture: texture, metallic: 0, roughness: 0.85, isUnlit: false, isDoubleSided: false, alphaMode: .opaque, alphaCutoff: 0.5)
+    }
+
+    static func rampUV(_ fraction: Float) -> SIMD2<Float>
+    {
+        SIMD2((0.5 + fraction * Float(ramp.count - 1)) / Float(ramp.count), 0.5)
     }
 
     private static let ramp: [SIMD4<UInt8>] = [

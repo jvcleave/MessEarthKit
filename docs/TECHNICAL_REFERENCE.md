@@ -891,7 +891,7 @@ parts. A centered grid follows the selection rotation with 4, 8 or 16 m
 spacing. Each node takes the median of observed heights in its neighborhood.
 The outermost nodes can fall up to half a spacing inside the selection.
 Quads require four observed nodes. A fully empty result fails explicitly.
-Vertical walls become slopes. Overhangs and lower surfaces under bridges
+On the continuous sheet, vertical walls become slopes. Overhangs and lower surfaces under bridges
 cannot be represented. Source opacity and imagery do not affect the heights.
 
 Scale relief above the lowest sampled elevation from 0 to 150 percent.
@@ -901,6 +901,30 @@ at 0 percent. Set `solidSRGB: 0x0080FF` for one opaque sRGB color without
 a texture.
 
 Set at most one of `solidSRGB`, `texture`, `wireframe` and `contours`.
+For the gradient, solid or projected surface, optionally specify
+`terraceStepMeters` to turn the slopes into steps.
+
+```swift
+let terraces = EarthHeightfieldSettings(
+    spacing: .eight, heightPercent: 60, terraceStepMeters: 10)
+```
+
+Choose 1, 2, 5, 10, 20 or 50 meters. The SDK rounds the continuous
+surface to the nearest step above the sampled minimum, rounding ties
+up. It clips triangles at the half-step boundaries and joins the level
+faces with vertical walls. A shared edge exactly at a boundary gets
+one wall only if the faces lie in different bands. Missing cells stay
+open. Grid spacing controls horizontal sampling independently of the
+step height. Scaling happens last, so the example produces 6 m rises.
+At 0% the walls disappear and the gradient retains its elevation bands.
+
+Each layer contains up to 1,048,576 vertices. Preflight counts the
+generated vertices and indices across all layers. Each layer uses the
+same lit material and shares the ramp or projected PNG when present.
+The overhead projection repeats edge colors down the vertical walls.
+Smaller steps increase geometry on steep slopes. Omit `terraceStepMeters`
+for a continuous sheet or when selecting a line style.
+
 For a projected color image, use the following settings.
 
 ```swift
@@ -980,7 +1004,9 @@ checks the PNG dimensions on reopen. Version 10 stores the wire settings
 under `optimization.heightfield.wireframe` and the intersection count in
 `heightfieldWireNodeCount`. Version 11 stores the interval and line style
 under `optimization.heightfield.contours` and the total segment count in
-`heightfieldContourSegmentCount`. All store the source identity, credits and
+`heightfieldContourSegmentCount`. Version 12 stores
+`optimization.heightfield.terraceStepMeters` and
+`heightfieldTerraceLayerCount`. All store the source identity, credits and
 delivered counts. The zero optimization error field does
 not estimate sampling error. Older SDK readers may reject newer versions.
 
@@ -996,7 +1022,9 @@ swift run --scratch-path "$HOME/Library/Developer/Xcode/DerivedData/MessEarthKit
 Replace `gradient` with `texture-2048-extend` or `texture-2048-gray`
 for a projected image. Substitute any supported long edge for `2048`.
 Use `wire-75-EF8844` for a 75 cm orange grid or `contours-5-65-7EEBFF`
-for 65 cm cyan contours at 5 m intervals.
+for 65 cm cyan contours at 5 m intervals. With a gradient, RGB color or
+projected texture, append `--terraced 10` after the output path for
+10 m steps.
 
 ### Voxel Grid USDZ
 

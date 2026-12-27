@@ -919,10 +919,13 @@ func groundProjectionKeepsRotatedStreetColorsAndExcludesRoofs(extend: Bool) thro
     let sheetOnly = try EarthPreparationProfile(maximumVerticesPerModel: 17 * 9)
     let oversized = try await exporter.preflight(collection: collection, destination: sheetOnly, options: wire.options, optimization: .init(heightfield: wire), identity: identity)
     #expect(!oversized.canExport)
-    for field in [EarthHeightfieldSettings(spacing: .four), .init(spacing: .sixteen, heightPercent: 0, solidSRGB: 0x0080FF), textured, wire]
+    let terraces = EarthHeightfieldSettings(spacing: .eight, texture: .init(longEdge: 256), terraceStepMeters: 5)
+    let tooDetailed = try await exporter.preflight(collection: collection, destination: sheetOnly, options: terraces.options, optimization: .init(heightfield: terraces), identity: identity)
+    #expect(!tooDetailed.canExport)
+    for (index, field) in [EarthHeightfieldSettings(spacing: .four), .init(spacing: .sixteen, heightPercent: 0, solidSRGB: 0x0080FF), textured, wire, terraces].enumerated()
     {
         let plan = try await exporter.preflight(collection: collection, destination: profile, options: field.options, optimization: .init(heightfield: field), identity: identity)
-        let file = parent.appendingPathComponent("field-\(field.heightPercent).usdz")
+        let file = parent.appendingPathComponent("field-\(index).usdz")
         _ = try await exporter.export(plan: plan, fileURL: file)
         let metadata = try #require(try await exporter.metadata(fileURL: file))
         #expect(metadata.optimization?.heightfield == field)
@@ -940,8 +943,18 @@ func groundProjectionKeepsRotatedStreetColorsAndExcludesRoofs(extend: Bool) thro
             #expect(throws: EarthUSDZExportError.self) { try invalid.validate() }
             continue
         }
-        #expect(metadata.formatVersion == (field.texture == nil ? 8 : 9) && metadata.heightfieldWireNodeCount == nil)
-        #expect(result.triangleCount == 2 * (128 / field.spacing.rawValue) * (64 / field.spacing.rawValue))
+        if field.terraceStepMeters != nil
+        {
+            #expect(metadata.formatVersion == 12 && metadata.heightfieldTerraceLayerCount == 1)
+            var invalid = metadata
+            invalid.heightfieldTerraceLayerCount = nil
+            #expect(throws: EarthUSDZExportError.self) { try invalid.validate() }
+        }
+        else
+        {
+            #expect(metadata.formatVersion == (field.texture == nil ? 8 : 9) && metadata.heightfieldWireNodeCount == nil)
+            #expect(result.triangleCount == 2 * (128 / field.spacing.rawValue) * (64 / field.spacing.rawValue))
+        }
         #expect(!material.isUnlit && (material.baseColorTexture != nil) == (field.solidSRGB == nil))
         if field.texture != nil
         {
@@ -1162,4 +1175,76 @@ func heightfieldWiresJoinOnceAndKeepCellCentersAndGapsOpen(width: Int) throws
         let n = simd_cross(v[1].position - v[0].position, v[2].position - v[0].position)
         #expect(simd_dot(n, v[0].normal) > 0)
     }
+}
+
+@Test func heightfieldTerracesPreserveRotatedCoverageAndVerticalRisers() throws
+{
+    let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 32, depthMeters: 4, rotationDegrees: 30)
+    let sampler = try EarthBuildingBoxes(request: request)
+    let angle = Float.pi / 6
+    for x: ClosedRange<Float> in [-16 ... -8, 0 ... 16]
+    { try sampler.consume(surface(x, -2 ... 2, height: -5, angle: angle)) }
+    try sampler.consume(surface(-14 ... -10, -2 ... 2, height: 15, angle: angle))
+    let east = SIMD3(cos(angle), Float(0), sin(angle))
+    let south = SIMD3(-east.z, Float(0), east.x)
+    let field = try sampler.heightfield(.init(spacing: .four, heightPercent: 150, texture: .init(longEdge: 256), terraceStepMeters: 10))
+    let mesh = try field.mesh()
+    let estimate = try field.estimate()
+    #expect(estimate.vertexCount == mesh.vertices.count && estimate.indexCount == mesh.triangleIndices.count)
+    #expect(estimate.decodedTextureBytes == 256 * 32 * 4)
+    #expect(Set(mesh.vertices.map(\.position.y)) == [-5, 10, 25])
+    var horizontal: Float = 0, vertical: Float = 0
+    for i in stride(from: 0, to: mesh.triangleIndices.count, by: 3)
+    {
+        let vertices = mesh.triangleIndices[i ..< i + 3].map { mesh.vertices[Int($0)] }
+        let points = vertices.map(\.position)
+        let cross = simd_cross(points[1] - points[0], points[2] - points[0])
+        let normal = vertices[0].normal
+        #expect(simd_dot(simd_normalize(cross), normal) > 0.999)
+        let x = points.map { simd_dot($0, east) }
+        #expect(x.allSatisfy { $0 < -6 } || x.allSatisfy { $0 > -2 })
+        if normal.y == 1 { horizontal += simd_length(cross) / 2 }
+        else
+        {
+            #expect(normal.y == 0 && simd_dot(normal, east) * (x[0] + 12) > 0)
+            vertical += simd_length(cross) / 2
+        }
+        for v in vertices
+        {
+            let uv = SIMD2(simd_dot(v.position, east) / 32, simd_dot(v.position, south) / 4) + 0.5
+            #expect(simd_distance(v.textureCoordinate, uv) < 0.00001)
+        }
+    }
+    #expect(abs(horizontal - 24 * 4) < 0.001)
+    #expect(abs(vertical - 2 * 30 * 4) < 0.001)
+    let flat = try sampler.heightfield(.init(spacing: .four, heightPercent: 0, terraceStepMeters: 10)).mesh()
+    #expect(flat.vertices.allSatisfy { $0.position.y == -5 && $0.normal.y == 1 })
+    #expect(Set(flat.vertices.map(\.textureCoordinate)).count == 3)
+    #expect(flat.vertices.map(\.position) == mesh.vertices.filter { $0.normal.y == 1 }.map { SIMD3($0.position.x, -5, $0.position.z) })
+}
+
+@Test func heightfieldTerracesHandleLevelEdgesAndRejectConflictingStyles() throws
+{
+    // The shared edge is exactly on the half-step cut. A plateau requires
+    // one riser, while a ridge or open boundary requires none.
+    func cut(_ far: Float, neighbor: Bool = true) throws -> EarthMesh
+    {
+        let points: [SIMD3<Float>] = [SIMD3(0, 5, 0), SIMD3(0, 5, 4), SIMD3(4, 0, 0), SIMD3(-4, far, 0)]
+        return try EarthHeightfieldTerraces(
+            positions: points,
+            indices: neighbor ? [0, 1, 2, 1, 0, 3] : [0, 1, 2],
+            coordinates: [],
+            minimum: 0,
+            maximum: 10,
+            step: 10,
+            heightPercent: 100
+        ).mesh(layer: 0)
+    }
+    #expect(try cut(5).vertices.filter { $0.normal.x == 1 }.count == 4)
+    #expect(try cut(10).triangleIndices.count == 12)
+    #expect(try cut(0).triangleIndices.count == 6)
+    #expect(try cut(0, neighbor: false).triangleIndices.count == 3)
+    #expect(throws: EarthUSDZExportError.self) { try EarthHeightfieldSettings(terraceStepMeters: 0).validate() }
+    #expect(throws: EarthUSDZExportError.self) { try EarthHeightfieldSettings(contours: .init(), terraceStepMeters: 5).validate() }
+    #expect(throws: EarthUSDZExportError.self) { try EarthHeightfieldSettings(wireframe: .init(), terraceStepMeters: 10).validate() }
 }

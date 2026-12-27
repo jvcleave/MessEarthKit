@@ -63,7 +63,8 @@ public actor EarthUSDZExportReader
                 if metadata.optimization?.heightfield != nil
                 {
                     let name: String
-                    if metadata.heightfieldContourSegmentCount != nil { name = EarthHeightfieldContours.name(layer: model - 1) }
+                    if metadata.heightfieldTerraceLayerCount != nil { name = EarthHeightfieldTerraces.name(layer: model - 1) }
+                    else if metadata.heightfieldContourSegmentCount != nil { name = EarthHeightfieldContours.name(layer: model - 1) }
                     else if metadata.heightfieldWireNodeCount != nil { name = EarthHeightfieldWireframe.name(layer: model - 1) }
                     else { name = "Heightfield" }
                     guard meshNodes.count == 1, parsed.nodes["/Model/Geom/Mesh0"]?.displayName == name else { throw EarthUSDZArchiveReader.invalid() }
@@ -222,6 +223,12 @@ public actor EarthUSDZExportReader
                               submesh.geometryType == .triangles, submesh.indexCount >= 3, submesh.indexCount.isMultiple(of: 3),
                               indexCount <= limits.maximumVertices * 3, submesh.indexCount <= limits.maximumVertices * 3 - indexCount
                         else { throw EarthImportError.limitExceeded("Exported USDZ triangle indices.") }
+                        if metadata.heightfieldTerraceLayerCount != nil
+                        {
+                            guard mesh.vertexCount <= EarthHeightfieldTerraces.maximumLayerVertices,
+                                  mesh.vertexCount <= submesh.indexCount, submesh.indexCount / 3 <= mesh.vertexCount
+                            else { throw EarthUSDZArchiveReader.invalid() }
+                        }
                         if let segments = metadata.heightfieldContourSegmentCount
                         {
                             let count = min(EarthHeightfieldContours.batch, segments - (model - 1) * EarthHeightfieldContours.batch)

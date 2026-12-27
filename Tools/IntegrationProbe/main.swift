@@ -33,11 +33,16 @@ do
     if option == "--export-heightfield"
     {
         let arguments = CommandLine.arguments
-        let usage = EarthImportError.invalidContent("Expected prepared-folder identity.json 4|8|16 height-percent gradient|RRGGBB|texture-2048-extend|texture-2048-gray|wire-25-RRGGBB|contours-10-25-RRGGBB new.usdz")
-        guard arguments.count == 8, let meters = Int(arguments[4]), let spacing = EarthHeightfieldSettings.Spacing(rawValue: meters),
+        let usage = EarthImportError.invalidContent("Expected prepared-folder identity.json 4|8|16 height-percent gradient|RRGGBB|texture-2048-extend|texture-2048-gray|wire-25-RRGGBB|contours-10-25-RRGGBB new.usdz [--terraced step-meters]")
+        guard arguments.count == 8 || arguments.count == 10, let meters = Int(arguments[4]), let spacing = EarthHeightfieldSettings.Spacing(rawValue: meters),
               let percent = Int(arguments[5]) else { throw usage }
         let color = arguments[6]
         var field = EarthHeightfieldSettings(spacing: spacing, heightPercent: percent)
+        if arguments.count == 10
+        {
+            guard arguments[8] == "--terraced", let step = Int(arguments[9]) else { throw usage }
+            field.terraceStepMeters = step
+        }
         if color.hasPrefix("texture-")
         {
             let parts = color.split(separator: "-", omittingEmptySubsequences: false)
