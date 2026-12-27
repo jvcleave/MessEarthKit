@@ -1024,7 +1024,9 @@ for a projected image. Substitute any supported long edge for `2048`.
 Use `wire-75-EF8844` for a 75 cm orange grid or `contours-5-65-7EEBFF`
 for 65 cm cyan contours at 5 m intervals. With a gradient, RGB color or
 projected texture, append `--terraced 10` after the output path for
-10 m steps.
+10 m steps. The probe uses the writer's delivered byte and geometry
+counts when reopening this file. Other clients should supply import
+limits appropriate to their available memory.
 
 ### Voxel Grid USDZ
 

@@ -75,7 +75,14 @@ do
         let plan = try await exporter.preflight(collection: collection, destination: destination, options: field.options, optimization: .init(heightfield: field), identity: identity)
         let file = URL(fileURLWithPath: arguments[7])
         let result = try await exporter.export(plan: plan, fileURL: file)
-        let reopened = try await EarthUSDZExportReader().read(fileURL: file)
+        // This probe reopens only the file it just wrote. Bound the read by
+        // the writer's actual counts, including all terraced layers.
+        let limits = EarthImportLimits(
+            maximumSourceBytes: result.byteCount,
+            maximumVertices: max(result.vertexCount, result.triangleCount),
+            maximumNodes: 100000
+        )
+        let reopened = try await EarthUSDZExportReader(limits: limits).read(fileURL: file)
         guard reopened.triangleCount == result.triangleCount, reopened.identity == identity else { throw EarthUSDZExportError.sourceChanged }
         print("Reopened Heightfield with \(result.vertexCount) vertices, \(result.triangleCount) triangles, \(result.byteCount) bytes.")
         exit(0)
