@@ -6,21 +6,43 @@ import simd
 struct EarthHeightfieldSurface: Sendable
 {
     let mesh: EarthMesh
-    let material: EarthMaterial
+    let projection: EarthBuildingAtlas.Face?
+    private let settings: EarthHeightfieldSettings
 
     func estimate() throws -> EarthCaptureGeometryEstimate
     {
-        let size = material.baseColorTexture?.width ?? 0
-        return try EarthCaptureGeometryEstimate(vertices: mesh.vertices.count, indices: mesh.triangleIndices.count, textureBytes: size * 4, textureDimension: size)
+        let width = projection?.width ?? (settings.solidSRGB == nil ? Self.ramp.count : 0)
+        let height = projection?.height ?? 1
+        return try EarthCaptureGeometryEstimate(vertices: mesh.vertices.count, indices: mesh.triangleIndices.count, textureBytes: width * height * 4, textureDimension: max(width, height))
     }
 
     init(grid: EarthBuildingGrid, width: Int, depth: Int, step: Double, east: SIMD2<Double>, south: SIMD2<Double>, settings: EarthHeightfieldSettings) throws
     {
         try settings.validate()
+        self.settings = settings
         let spacing = Double(settings.spacing.rawValue)
         let block = Int(spacing / step)
         let columns = width / block + 1, rows = depth / block + 1
         guard columns >= 2, rows >= 2 else { throw EarthUSDZExportError.requirements(["Choose a Heightfield spacing that fits both sides of the selection."]) }
+        if let texture = settings.texture
+        {
+            // The grid spans whole intervals centered inside the selection.
+            // Use those exact edges for the bake and the UVs, including at 0% relief.
+            let size = texture.dimensions(columns: columns - 1, rows: rows - 1)
+            projection = EarthBuildingAtlas.Face(
+                center: .zero,
+                normal: SIMD3(0, 1, 0),
+                right: SIMD3(Float(east.x), 0, Float(east.y)),
+                down: SIMD3(Float(south.x), 0, Float(south.y)),
+                meters: SIMD2(Float(Double(columns - 1) * spacing), Float(Double(rows - 1) * spacing)),
+                x: 0,
+                y: 0,
+                width: size.width,
+                height: size.height,
+                reach: .greatestFiniteMagnitude
+            )
+        }
+        else { projection = nil }
         let xOffset = (block - width % block) / 2, zOffset = (block - depth % block) / 2
         var heights = [Int: Float]()
         var samples = [Float]()
@@ -76,7 +98,7 @@ struct EarthHeightfieldSurface: Sendable
         let empty = EarthUSDZExportError.requirements(["No complete Heightfield cells. Try a smaller spacing or a different area."])
         guard let low = heights.values.min(), let high = heights.values.max() else { throw empty }
         var lookup = [Int: UInt32]()
-        var positions = [SIMD3<Float>](), normals = [SIMD3<Float>](), coordinates = [Float]()
+        var positions = [SIMD3<Float>](), normals = [SIMD3<Float>](), coordinates = [SIMD2<Float>]()
         var indices = [UInt32]()
         func vertex(_ id: Int, _ height: Float) throws -> UInt32
         {
@@ -89,7 +111,15 @@ struct EarthHeightfieldSurface: Sendable
             guard y.isFinite else { throw EarthUSDZExportError.sourceChanged }
             positions.append(SIMD3(Float(p.x), y, Float(p.y)))
             normals.append(.zero)
-            coordinates.append(high > low ? (height - low) / (high - low) : 0)
+            if settings.texture != nil
+            {
+                coordinates.append(SIMD2(Float(id % columns) / Float(columns - 1), Float(id / columns) / Float(rows - 1)))
+            }
+            else
+            {
+                let fraction = high > low ? (height - low) / (high - low) : 0
+                coordinates.append(SIMD2((0.5 + fraction * Float(Self.ramp.count - 1)) / Float(Self.ramp.count), 0.5))
+            }
             lookup[id] = index
             return index
         }
@@ -130,18 +160,35 @@ struct EarthHeightfieldSurface: Sendable
         {
             if i.isMultiple(of: 4096) { try Task.checkCancellation() }
             let normal = simd_normalize(normals[i])
-            guard normal.y > 0, coordinates[i].isFinite else { throw EarthUSDZExportError.sourceChanged }
-            let uv = SIMD2<Float>((0.5 + coordinates[i] * Float(Self.ramp.count - 1)) / Float(Self.ramp.count), 0.5)
+            let uv = coordinates[i]
+            guard normal.y > 0, uv.x.isFinite, uv.y.isFinite else { throw EarthUSDZExportError.sourceChanged }
             vertices.append(EarthVertex(position: positions[i], normal: normal, textureCoordinate: uv, color: SIMD4(repeating: 1)))
         }
         mesh = EarthMesh(id: 0, name: "Heightfield", vertices: vertices, triangleIndices: indices, materialIndex: 0)
+    }
+
+    func makeBake(staging: URL) -> EarthBuildingBake?
+    {
+        guard let projection, let texture = settings.texture else { return nil }
+        return EarthBuildingBake(layouts: [.init(overhead: projection, surface: .heightfield)], staging: staging, coverage: texture.extendNearest ? .extendNearest : .neutral)
+    }
+
+    func material(bake: EarthBuildingBake?) throws -> EarthMaterial
+    {
         var texture: EarthTexture?
-        if settings.solidSRGB == nil
+        if settings.texture != nil
+        {
+            guard let bake else { throw EarthUSDZExportError.invalidOptions }
+            texture = try bake.texture(id: 0)
+            guard bake.hasSamples else { throw EarthUSDZExportError.requirements(["No visible colors projected onto the heightfield. Try Height Gradient or Solid."]) }
+        }
+        else if settings.solidSRGB == nil
         {
             let png = try EarthTextureRaster.png(pixels: Self.ramp.withUnsafeBytes { Data($0) }, outputWidth: Self.ramp.count, outputHeight: 1)
             texture = EarthTexture(encodedImage: png, mimeType: "image/png", width: Self.ramp.count, height: 1, wrapS: .clampToEdge, wrapT: .clampToEdge, usesNearestMagnification: false, usesNearestMinification: false, mipmapFilter: .none)
         }
-        material = EarthMaterial(name: texture == nil ? "Solid" : "Height Gradient", baseColor: EarthUSDZBuildingSettings.linearColor(settings.solidSRGB ?? 0xFFFFFF), baseColorTexture: texture, metallic: 0, roughness: 0.85, isUnlit: false, isDoubleSided: false, alphaMode: .opaque, alphaCutoff: 0.5)
+        let name = settings.texture != nil ? "Textured Heightfield" : texture == nil ? "Solid" : "Height Gradient"
+        return EarthMaterial(name: name, baseColor: EarthUSDZBuildingSettings.linearColor(settings.solidSRGB ?? 0xFFFFFF), baseColorTexture: texture, metallic: 0, roughness: 0.85, isUnlit: false, isDoubleSided: false, alphaMode: .opaque, alphaCutoff: 0.5)
     }
 
     private static let ramp: [SIMD4<UInt8>] = [

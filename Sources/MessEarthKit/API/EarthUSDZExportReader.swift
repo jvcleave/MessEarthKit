@@ -163,6 +163,12 @@ public actor EarthUSDZExportReader
                 decodedBytes += width * height * 4
                 let type = CGImageSourceGetType(image) as String?
                 guard type == "public.png" || type == "public.jpeg" else { throw EarthUSDZArchiveReader.invalid() }
+                if let field = metadata.optimization?.heightfield, let texture = field.texture, let request = metadata.captureIdentity?.request
+                {
+                    let spacing = Double(field.spacing.rawValue)
+                    let expected = texture.dimensions(columns: Int(request.widthMeters / spacing), rows: Int(request.depthMeters / spacing))
+                    guard type == "public.png", width == expected.width, height == expected.height else { throw EarthUSDZArchiveReader.invalid() }
+                }
                 images[path] = (bytes, width, height, type == "public.png" ? "image/png" : "image/jpeg")
             }
             return try autoreleasepool

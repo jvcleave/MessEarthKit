@@ -93,7 +93,7 @@ final class EarthBuildingBake
         guard !candidates.isEmpty else { return }
         guard material.alphaMode != .blend
         else
-        { throw EarthUSDZExportError.unsupportedAppearance("Building texture baking requires opaque or alpha-masked source surfaces.") }
+        { throw EarthUSDZExportError.unsupportedAppearance("Texture baking requires opaque or alpha-masked source surfaces.") }
         let texture = material.baseColorTexture
         let data = try texture?.decodedRGBA8() ?? Data()
         try data.withUnsafeBytes
@@ -121,15 +121,17 @@ final class EarthBuildingBake
                     {
                         let facing = simd_dot(normal, face.normal)
                         guard (material.isDoubleSided ? abs(facing) : facing) >= layout.minimumFacing * length else { continue }
-                        try project(a, b, c, face: face, width: layout.width, outwardReach: layout.outwardReach, target: target, pixels: pixels, material: material)
+                        try project(a, b, c, face: face, layout: layout, target: target, pixels: pixels, material: material)
                     }
                 }
             }
         }
     }
 
-    private func project(_ a: EarthVertex, _ b: EarthVertex, _ c: EarthVertex, face: EarthBuildingAtlas.Face, width: Int, outwardReach: Float, target: Canvas, pixels: UnsafeBufferPointer<UInt8>, material: EarthMaterial) throws
+    private func project(_ a: EarthVertex, _ b: EarthVertex, _ c: EarthVertex, face: EarthBuildingAtlas.Face, layout: EarthBuildingAtlas, target: Canvas, pixels: UnsafeBufferPointer<UInt8>, material: EarthMaterial) throws
     {
+        let width = layout.width, outwardReach = layout.outwardReach
+        let topmost = layout.overhead == .heightfield
         let p = face.project(a.position), q = face.project(b.position), r = face.project(c.position)
         let low = simd_min(p, simd_min(q, r)), high = simd_max(p, simd_max(q, r))
         guard high.z >= -face.reach, low.z <= outwardReach else { return }
@@ -151,7 +153,10 @@ final class EarthBuildingBake
                 guard u >= -1e-5, v >= -1e-5, w >= -1e-5 else { continue }
                 let distance = p.z + v * ab.z + w * ac.z
                 let index = (face.y + y) * width + face.x + x
-                guard distance >= -face.reach, distance <= outwardReach, abs(distance) < target.samples[index].distance else { continue }
+                // For a heightfield, higher source elevations win even below local zero.
+                // Fitted box and street faces still prefer the closest surface.
+                let depth = topmost ? -distance : abs(distance)
+                guard distance >= -face.reach, distance <= outwardReach, depth < target.samples[index].distance else { continue }
                 var color = material.baseColor * (a.color * u + b.color * v + c.color * w)
                 if let texture = material.baseColorTexture
                 {
@@ -160,7 +165,7 @@ final class EarthBuildingBake
                     color *= Self.sample(texture, uv: uv, pixels: pixels)
                 }
                 if material.alphaMode == .mask, color.w < material.alphaCutoff { continue }
-                target.samples[index] = Sample(distance: abs(distance), color: SIMD4(Self.encode(color.x), Self.encode(color.y), Self.encode(color.z), 255))
+                target.samples[index] = Sample(distance: depth, color: SIMD4(Self.encode(color.x), Self.encode(color.y), Self.encode(color.z), 255))
                 target.dirty = true
             }
         }
@@ -214,7 +219,7 @@ final class EarthBuildingBake
         let layout = layouts[id]
         let canvas = try canvas(id)
         defer { live[id] = nil }
-        let pad = layout.isGround ? 0 : EarthBuildingAtlas.gutter
+        let pad = layout.overhead != nil ? 0 : EarthBuildingAtlas.gutter
         var colors = canvas.samples.map { $0.distance.isFinite || !coverage.usesMask ? $0.color : .zero }
         for face in layout.faces where face.normal.y >= 0
         {
@@ -237,7 +242,7 @@ final class EarthBuildingBake
                     if canvas.samples[row + x].distance.isFinite { observed += 1 }
                 }
             }
-            if layout.isGround { observedGroundPixels = observed }
+            if layout.overhead == .street { observedGroundPixels = observed }
             if observed > 0 { hasSamples = true }
             if observed * 2 < eligible { lowCoverageFaceCount += 1 }
             if coverage != .neutral, observed > 0, observed < face.width * face.height

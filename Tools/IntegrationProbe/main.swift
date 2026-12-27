@@ -33,12 +33,22 @@ do
     if option == "--export-heightfield"
     {
         let arguments = CommandLine.arguments
-        let usage = EarthImportError.invalidContent("Expected prepared-folder identity.json 4|8|16 height-percent gradient|RRGGBB new.usdz")
+        let usage = EarthImportError.invalidContent("Expected prepared-folder identity.json 4|8|16 height-percent gradient|RRGGBB|texture-2048-extend|texture-2048-gray new.usdz")
         guard arguments.count == 8, let meters = Int(arguments[4]), let spacing = EarthHeightfieldSettings.Spacing(rawValue: meters),
               let percent = Int(arguments[5]) else { throw usage }
         let color = arguments[6]
-        guard color == "gradient" || (color.count == 6 && color.allSatisfy(\.isHexDigit) && UInt32(color, radix: 16) != nil) else { throw usage }
-        let field = EarthHeightfieldSettings(spacing: spacing, heightPercent: percent, solidSRGB: UInt32(color, radix: 16))
+        var field = EarthHeightfieldSettings(spacing: spacing, heightPercent: percent)
+        if color.hasPrefix("texture-")
+        {
+            let parts = color.split(separator: "-", omittingEmptySubsequences: false)
+            guard parts.count == 3, let size = Int(parts[1]), parts[2] == "extend" || parts[2] == "gray" else { throw usage }
+            field.texture = .init(longEdge: size, extendNearest: parts[2] == "extend")
+        }
+        else if color != "gradient"
+        {
+            guard color.count == 6, color.allSatisfy(\.isHexDigit), let rgb = UInt32(color, radix: 16) else { throw usage }
+            field.solidSRGB = rgb
+        }
         let identity = try JSONDecoder().decode(EarthCaptureIdentity.self, from: Data(contentsOf: URL(fileURLWithPath: arguments[3])))
         let collection = try await EarthPreparedCollection.open(directoryURL: URL(fileURLWithPath: arguments[2], isDirectory: true))
         let destination = try EarthPreparationProfile(name: "Standalone", maximumVerticesPerModel: Int(UInt32.max) / 3, maximumIndicesPerModel: Int(UInt32.max))

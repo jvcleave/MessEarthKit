@@ -33,12 +33,12 @@ public struct EarthUSDZExportPlan: Sendable
             }
         }
 
-        func layer(_ index: Int) throws -> (EarthMesh, EarthMaterial)
+        func layer(_ index: Int, bake: EarthBuildingBake?) throws -> (EarthMesh, EarthMaterial)
         {
             switch self
             {
                 case let .voxels(grid): try grid.layer(index)
-                case let .heightfield(field): (field.mesh, field.material)
+                case let .heightfield(field): (field.mesh, try field.material(bake: bake))
             }
         }
     }
@@ -196,7 +196,7 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
         else if let field = optimization?.heightfield
         {
             try field.validate()
-            guard formatVersion == 8, let captureIdentity, preparationComplete, coversEntireSource, maximumErrorMeters == 0,
+            guard formatVersion == (field.texture == nil ? 8 : 9), let captureIdentity, preparationComplete, coversEntireSource, maximumErrorMeters == 0,
                   glbDestinationProfile == nil, buildingGroundMeters == nil, incompleteBoxCount == nil,
                   options == field.options, triangleCount > 0, triangleCount.isMultiple(of: 2), vertexCount >= 4,
                   vertexCount > triangleCount / 2, (vertexCount - 1) / 2 < triangleCount
@@ -274,7 +274,7 @@ public actor EarthUSDZExporter
         let buildingSettings = settings == .init() ? nil : settings
         try buildingSettings?.validate()
         guard buildingSettings?.supports(optimization) != false else { throw EarthUSDZExportError.invalidOptions }
-        // Heightfield generates a small ramp from elevations. It never copies source images.
+        // Heightfield uses one output texture at most. Charge the projected image or ramp once.
         let sourceTextures = (options.includeTextures && optimization?.heightfield == nil) || buildingSettings?.textureSize != nil
         let (snapshot, count, estimate) = try EarthGLBExporter.inspect(collection: collection, selection: selection, includeTextures: sourceTextures)
         if let identity
@@ -475,6 +475,7 @@ public actor EarthUSDZExporter
             let bake: EarthBuildingBake?
             if let buildings = plan.buildings, let coverage = plan.optimization?.buildingCoverage
             { bake = EarthBuildingBake(layouts: (0 ..< buildings.count).map(buildings.layout), staging: staging, coverage: coverage) }
+            else if case let .heightfield(field) = plan.surface { bake = field.makeBake(staging: staging) }
             else { bake = nil }
             var groundBake: EarthBuildingBake?
             var groundColor: UInt32?
@@ -508,8 +509,7 @@ public actor EarthUSDZExporter
                     {
                         sourceVertices = try EarthCaptureGeometryEstimate.sum(sourceVertices, mesh.vertices.count)
                         sourceTriangles = try EarthCaptureGeometryEstimate.sum(sourceTriangles, mesh.triangleIndices.count / 3)
-                        if plan.surface != nil { continue }
-                        if plan.buildings != nil
+                        if plan.surface != nil || plan.buildings != nil
                         {
                             if bake != nil || groundBake != nil
                             {
@@ -555,7 +555,7 @@ public actor EarthUSDZExporter
                     let appearance = staging.appendingPathComponent(stem + ".usda")
                     try autoreleasepool
                     {
-                        let (mesh, material) = try surface.layer(layer)
+                        let (mesh, material) = try surface.layer(layer, bake: bake)
                         let count = try EarthUSDZGeometry.write([mesh], options: plan.options, fileURL: geometry)
                         vertices = try EarthCaptureGeometryEstimate.sum(vertices, count)
                         triangles += mesh.triangleIndices.count / 3
@@ -640,8 +640,14 @@ public actor EarthUSDZExporter
                 { throw EarthUSDZExportError.requirements(["No source colors projected onto the buildings. Choose UV Mapped or Untextured."]) }
                 triangles = (plan.buildingSettings?.wireframe == nil ? buildings.triangleCount : buildings.count * EarthBuildingWireframe.trianglesPerBox) + (plan.groundFace == nil ? 0 : 2)
             }
+            let version: Int
+            if let field = plan.optimization?.heightfield { version = field.texture == nil ? 8 : 9 }
+            else if plan.voxelCount != nil { version = 7 }
+            else if let settings = plan.buildingSettings { version = settings.wireframe == nil ? 4 : 6 }
+            else if plan.buildings != nil { version = plan.footprintCount == nil ? 2 : 3 }
+            else { version = 1 }
             var metadata = EarthUSDZExportMetadata(
-                formatVersion: plan.optimization?.heightfield != nil ? 8 : plan.voxelCount != nil ? 7 : plan.buildingSettings?.wireframe != nil ? 6 : plan.buildingSettings != nil ? 4 : plan.buildings == nil ? 1 : (plan.footprintCount == nil ? 2 : 3),
+                formatVersion: version,
                 sourceIdentifier: current.sourceIdentifier,
                 geographicOrigin: current.geographicOrigin,
                 captureIdentity: plan.identity,
@@ -663,7 +669,7 @@ public actor EarthUSDZExporter
                 footprintCount: plan.footprintCount,
                 incompleteFootprintCount: plan.footprintCount == nil ? nil : plan.buildings?.incomplete,
                 incompleteBoxCount: plan.footprintCount == nil ? plan.buildings?.incomplete : nil,
-                lowCoverageFaceCount: bake?.lowCoverageFaceCount
+                lowCoverageFaceCount: plan.buildings == nil ? nil : bake?.lowCoverageFaceCount
             )
             metadata.voxelCount = plan.voxelCount
             metadata.buildingSettings = plan.buildingSettings

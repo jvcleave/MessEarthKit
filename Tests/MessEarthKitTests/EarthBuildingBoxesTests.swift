@@ -896,7 +896,7 @@ func groundProjectionKeepsRotatedStreetColorsAndExcludesRoofs(extend: Bool) thro
     #expect(throws: EarthUSDZExportError.self) { try empty.heightfield(.init()) }
 }
 
-@Test func heightfieldReopensGradientAndSolidUSDZ() async throws
+@Test func heightfieldReopensAllAppearancesWithMatchingBudgets() async throws
 {
     let parent = try preparationParent()
     defer { try? FileManager.default.removeItem(at: parent) }
@@ -911,18 +911,85 @@ func groundProjectionKeepsRotatedStreetColorsAndExcludesRoofs(extend: Bool) thro
     let field = EarthHeightfieldSettings()
     let refused = try await exporter.preflight(collection: collection, destination: tooSmall, options: field.options, optimization: .init(heightfield: field), identity: identity)
     #expect(!refused.canExport)
-    for field in [EarthHeightfieldSettings(spacing: .four), .init(spacing: .sixteen, heightPercent: 0, solidSRGB: 0x0080FF)]
+    let textured = EarthHeightfieldSettings(spacing: .eight, heightPercent: 125, texture: .init(longEdge: 256))
+    let small = try EarthPreparationProfile(maximumDecodedTextureBytesPerModel: 256 * 128 * 4 - 1)
+    let overBudget = try await exporter.preflight(collection: collection, destination: small, options: textured.options, optimization: .init(heightfield: textured), identity: identity)
+    #expect(!overBudget.canExport)
+    for field in [EarthHeightfieldSettings(spacing: .four), .init(spacing: .sixteen, heightPercent: 0, solidSRGB: 0x0080FF), textured]
     {
         let plan = try await exporter.preflight(collection: collection, destination: profile, options: field.options, optimization: .init(heightfield: field), identity: identity)
         let file = parent.appendingPathComponent("field-\(field.heightPercent).usdz")
         _ = try await exporter.export(plan: plan, fileURL: file)
         let metadata = try #require(try await exporter.metadata(fileURL: file))
-        #expect(metadata.formatVersion == 8 && metadata.optimization?.heightfield == field)
+        #expect(metadata.formatVersion == (field.texture == nil ? 8 : 9) && metadata.optimization?.heightfield == field)
         #expect(metadata.captureIdentity == identity && metadata.voxelCount == nil && metadata.buildingBoxCount == nil)
         let result = try await EarthUSDZExportReader().read(fileURL: file)
         let material = try #require(result.materials.first)
         #expect(result.triangleCount == 2 * (128 / field.spacing.rawValue) * (64 / field.spacing.rawValue))
         #expect(!material.isUnlit && (material.baseColorTexture != nil) == (field.solidSRGB == nil))
+        if field.texture != nil
+        {
+            let texture = try #require(material.baseColorTexture)
+            #expect(texture.width == 256 && texture.height == 128)
+            for vertex in try #require(result.meshes.first).vertices
+            {
+                let expected = SIMD2(vertex.position.x / 128, vertex.position.z / 64) + 0.5
+                #expect(simd_distance(vertex.textureCoordinate, expected) < 1e-5)
+            }
+        }
         if field.solidSRGB != nil { #expect(simd_distance(material.baseColor, SIMD4(0, 0.21586, 1, 1)) < 0.001) }
     }
+}
+
+@Test(arguments: [true, false])
+func heightfieldProjectsHighestVisibleTextureAcrossRotatedParts(extend: Bool) throws
+{
+    let parent = try preparationParent()
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 19, depthMeters: 9, rotationDegrees: 90)
+    let sampler = try EarthBuildingBoxes(request: request)
+    let street = surface(-5 ... 5, -10 ... 10, height: -18)
+    try sampler.consume(street)
+    let roof = surface(0 ... 4, -8 ... 0, height: 150)
+    try sampler.consume(roof)
+    let vertices = roof.vertices.map
+    { v in
+        EarthVertex(position: v.position, normal: v.normal, textureCoordinate: SIMD2((v.position.z + 8) / 8, 0.5), color: v.color)
+    }
+    let mesh = EarthMesh(id: 1, name: "Roof", vertices: vertices, triangleIndices: roof.triangleIndices, materialIndex: 0)
+    let png = try EarthTextureRaster.png(pixels: Data([255, 0, 0, 255, 0, 255, 0, 255]), outputWidth: 2, outputHeight: 1)
+    let image = EarthTexture(encodedImage: png, mimeType: "image/png", width: 2, height: 1, wrapS: .clampToEdge, wrapT: .clampToEdge, usesNearestMagnification: true, usesNearestMinification: true, mipmapFilter: .none)
+    let painted = EarthMaterial(name: "Roof", baseColor: SIMD4(repeating: 1), baseColorTexture: image, metallic: 0, roughness: 1, isUnlit: true, isDoubleSided: false, alphaMode: .opaque, alphaCutoff: 0.5)
+    let blue = EarthMaterial(name: "Street", baseColor: SIMD4(0, 0, 1, 1), baseColorTexture: nil, metallic: 0, roughness: 1, isUnlit: true, isDoubleSided: false, alphaMode: .opaque, alphaCutoff: 0.5)
+    let invisible = EarthMaterial(name: "Cutout", baseColor: .zero, baseColorTexture: nil, metallic: 0, roughness: 1, isUnlit: true, isDoubleSided: false, alphaMode: .mask, alphaCutoff: 0.5)
+    var settings = EarthHeightfieldSettings(spacing: .four, heightPercent: 0, texture: .init(longEdge: 256, extendNearest: extend))
+    let field = try sampler.heightfield(settings)
+    let bake = try #require(field.makeBake(staging: parent))
+    try bake.consume(mesh, material: painted)
+    try bake.consume(surface(-5 ... 5, -10 ... 0, height: -18), material: blue)
+    try bake.consume(surface(-5 ... 5, -10 ... 10, height: 180), material: invisible)
+    let texture = try #require(try field.material(bake: bake).baseColorTexture)
+    let pixels = try texture.decodedRGBA8()
+    func pixel(_ x: Int, _ y: Int) -> [UInt8]
+    {
+        let i = 4 * (y * texture.width + x)
+        return Array(pixels[i ..< i + 4])
+    }
+    // North is left, east is top. The texture spans 16 by 8 m of complete intervals.
+    #expect(pixel(12, 8) == [255, 0, 0, 255])
+    #expect(pixel(68, 8) == [0, 255, 0, 255])
+    #expect(pixel(12, 70) == [0, 0, 255, 255])
+    #expect(pixel(192, 8) == (extend ? [0, 255, 0, 255] : [215, 219, 223, 255]))
+    settings.heightPercent = 150
+    let raised = try sampler.heightfield(settings)
+    #expect(raised.mesh.vertices.map(\.textureCoordinate) == field.mesh.vertices.map(\.textureCoordinate))
+    for v in field.mesh.vertices
+    {
+        let expected = SIMD2(v.position.z / 16, -v.position.x / 8) + 0.5
+        #expect(simd_distance(v.textureCoordinate, expected) < 1e-5)
+    }
+    let empty = try #require(raised.makeBake(staging: parent))
+    #expect(throws: EarthUSDZExportError.self) { try raised.material(bake: empty) }
+    #expect(throws: EarthUSDZExportError.self) { try EarthHeightfieldSettings(solidSRGB: 0, texture: .init()).validate() }
+    #expect(throws: EarthUSDZExportError.self) { try EarthHeightfieldSettings(texture: .init(longEdge: -1)).validate() }
 }

@@ -892,19 +892,43 @@ spacing. Each node takes the median of observed heights in its neighborhood.
 The outermost nodes can fall up to half a spacing inside the selection.
 Quads require four observed nodes. A fully empty result fails explicitly.
 Vertical walls become slopes. Overhangs and lower surfaces under bridges
-cannot be represented. Source opacity and imagery do not affect sampling.
+cannot be represented. Source opacity and imagery do not affect the heights.
 
 Scale relief above the lowest sampled elevation from 0 to 150 percent.
 At 100 percent the sampled elevations are unchanged. The default gradient
 maps the original minimum and maximum to a five-texel PNG, even when flat
 at 0 percent. Set `solidSRGB: 0x0080FF` for one opaque sRGB color without
-a texture. The destination budget applies to the output mesh and ramp.
-The fine grid uses temporary storage as needed. The coarse grid, shared
-vertices and triangle indices must fit in memory.
+a texture.
 
-Version 8 records `optimization.heightfield`, the source identity, credits
-and delivered counts. The zero optimization error field does not estimate
-sampling error. Older SDK readers may reject this version.
+Choose a projected color image with the following settings. Leave
+`solidSRGB` unset when supplying a texture.
+
+```swift
+let textured = EarthHeightfieldSettings(
+    spacing: .four, texture: .init(longEdge: 2048, extendNearest: true))
+```
+
+The PNG spans the centered grid in its rotated orientation. Its longer
+edge can be 256, 512, 1024, 2048 (default) or 4096 pixels. The other
+edge follows the grid aspect ratio. UVs stay fixed as height changes.
+This overhead projection can stretch colors across steep slopes.
+
+Each pixel takes the highest visible source sample across parts, including
+the material tint, vertex colors and base color image. Alpha masking
+can reveal lower samples. Blended materials are unsupported. By default
+the nearest observed color fills unsampled pixels. Set `extendNearest`
+to `false` to leave them light gray. Neither choice creates geometry
+at missing cells. A projection with no visible colors fails explicitly.
+
+The destination budget includes the output mesh and the decoded ramp
+or projected PNG when present. The fine grid uses temporary storage as
+needed. The coarse grid, mesh and projection canvas must fit in memory.
+
+Version 8 retains the gradient and solid profiles. Version 9 records the
+projected texture settings under `optimization.heightfield.texture` and
+checks the PNG dimensions on reopen. Both store the source identity,
+credits and delivered counts. The zero optimization error field does
+not estimate sampling error. Older SDK readers may reject newer versions.
 
 To export and reopen an offline example, use the integration probe with a
 matching JSON-encoded `EarthCaptureIdentity`. Supply a new output path.
@@ -914,6 +938,9 @@ swift run --scratch-path "$HOME/Library/Developer/Xcode/DerivedData/MessEarthKit
   MessEarthKitIntegrationProbe --export-heightfield \
   prepared-folder identity.json 8 100 gradient field.usdz
 ```
+
+Replace `gradient` with `texture-2048-extend` or `texture-2048-gray`
+for a projected image. Substitute any supported long edge for `2048`.
 
 ### Voxel Grid USDZ
 

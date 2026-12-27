@@ -38,26 +38,53 @@ struct EarthBuildingAtlas
 
     private let outline: EarthFootprint?
 
-    private(set) var isGround = false
+    enum Overhead
+    {
+        case street, heightfield
+    }
 
-    /// One top-down island covering the entire rotated capture. Ground
-    /// occupies its own image, so the edges do not need atlas padding.
+    private(set) var overhead: Overhead?
+
+    /// A single overhead image has no neighboring atlas islands or padding.
     init(ground face: Face)
     {
-        isGround = true
+        self.init(overhead: face, surface: .street)
+    }
+
+    init(overhead face: Face, surface: Overhead)
+    {
+        overhead = surface
         outline = nil
         width = face.width
         height = face.height
         faces = [face]
         let radius = (abs(face.right) * face.meters.x + abs(face.down) * face.meters.y) * 0.5
+        let rise = surface == .street ? Self.groundRise : Float.greatestFiniteMagnitude
         minimum = face.center - radius - face.normal * face.reach
-        maximum = face.center + radius + face.normal * Self.groundRise
+        maximum = face.center + radius + face.normal * rise
     }
 
     /// Stay below the 13 m building cutoff when projecting onto a flat street.
     private static let groundRise: Float = 12
-    var outwardReach: Float { isGround ? Self.groundRise : 2 }
-    var minimumFacing: Float { isGround ? 0.7 : 0.3 }
+    var outwardReach: Float
+    {
+        switch overhead
+        {
+            case .street: Self.groundRise
+            case .heightfield: .greatestFiniteMagnitude
+            case nil: 2
+        }
+    }
+
+    var minimumFacing: Float
+    {
+        switch overhead
+        {
+            case .street: 0.7
+            case .heightfield: 0
+            case nil: 0.3
+        }
+    }
 
     // Pack wall strips into rows, reserving the last row for both caps.
     // Shrink the common texel density for long or intricate perimeters.
