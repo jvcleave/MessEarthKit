@@ -872,6 +872,49 @@ viewers can use the baked surfaces directly. Version 5 has no records.
 Older SDK readers may reject version 6. Allow for the increased geometry
 when setting import limits.
 
+### Heightfield USDZ
+
+Use a complete preparation and the matching capture identity. The explicit
+profile replaces the original surface with a lit mesh in local meters.
+
+```swift
+let field = EarthHeightfieldSettings(spacing: .eight, heightPercent: 100)
+let exporter = EarthUSDZExporter()
+let plan = try await exporter.preflight(
+    collection: collection, destination: destination, options: field.options,
+    optimization: .init(heightfield: field), identity: identity)
+let result = try await exporter.export(plan: plan, fileURL: output)
+```
+
+The sampler keeps the highest triangle at each 0.5 m sample across source
+parts. A centered grid follows the selection rotation with 4, 8 or 16 m
+spacing. Each node takes the median of observed heights in its neighborhood.
+The outermost nodes can fall up to half a spacing inside the selection.
+Quads require four observed nodes. A fully empty result fails explicitly.
+Vertical walls become slopes. Overhangs and lower surfaces under bridges
+cannot be represented. Source opacity and imagery do not affect sampling.
+
+Scale relief above the lowest sampled elevation from 0 to 150 percent.
+At 100 percent the sampled elevations are unchanged. The default gradient
+maps the original minimum and maximum to a five-texel PNG, even when flat
+at 0 percent. Set `solidSRGB: 0x0080FF` for one opaque sRGB color without
+a texture. The destination budget applies to the output mesh and ramp.
+The fine grid uses temporary storage as needed. The coarse grid, shared
+vertices and triangle indices must fit in memory.
+
+Version 8 records `optimization.heightfield`, the source identity, credits
+and delivered counts. The zero optimization error field does not estimate
+sampling error. Older SDK readers may reject this version.
+
+To export and reopen an offline example, use the integration probe with a
+matching JSON-encoded `EarthCaptureIdentity`. Supply a new output path.
+
+```sh
+swift run --scratch-path "$HOME/Library/Developer/Xcode/DerivedData/MessEarthKit/swiftpm" \
+  MessEarthKitIntegrationProbe --export-heightfield \
+  prepared-folder identity.json 8 100 gradient field.usdz
+```
+
 ### Voxel Grid USDZ
 
 Use a complete prepared capture with its matching identity. Both styles

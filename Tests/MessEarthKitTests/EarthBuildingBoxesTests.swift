@@ -865,3 +865,64 @@ func groundProjectionKeepsRotatedStreetColorsAndExcludesRoofs(extend: Bool) thro
         }
     }
 }
+
+@Test func heightfieldKeepsRotationGapsAndTopSurfaceAcrossTiles() throws
+{
+    let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 256, depthMeters: 16, rotationDegrees: 30)
+    let field = try EarthBuildingBoxes(request: request, residentTiles: 1)
+    let angle = Float.pi / 6
+    for range: ClosedRange<Float> in [-128 ... -56, -40 ... 0, 0 ... 128]
+    { try field.consume(surface(range, -8 ... 8, height: -5, angle: angle)) }
+    try field.consume(surface(-6 ... 6, -8 ... 8, height: 15, angle: angle))
+    try field.consume(surface(-1 ... 1, -1 ... 1, height: 100, angle: angle))
+    let mesh = try field.heightfield(.init(spacing: .eight, heightPercent: 150)).mesh
+    // Missing column at -48 removes two strips of quads. A narrow spike
+    // cannot displace the median roof at the seam between the source parts.
+    #expect(mesh.triangleIndices.count == 30 * 2 * 6)
+    #expect(mesh.vertices.count == 32 * 3)
+    let axis = SIMD3(cos(angle), Float(0), sin(angle))
+    for v in mesh.vertices
+    {
+        let east = simd_dot(v.position, axis)
+        #expect(abs(east + 48) > 4)
+        #expect(v.position.y == (abs(east) < 1 ? 25 : -5))
+        #expect(v.normal.y > 0 && abs(simd_length(v.normal) - 1) < 1e-5)
+    }
+    let flat = try field.heightfield(.init(spacing: .eight, heightPercent: 0)).mesh
+    #expect(flat.triangleIndices == mesh.triangleIndices)
+    #expect(flat.vertices.allSatisfy { $0.position.y == -5 && $0.normal.y > 0.999 })
+    #expect(throws: EarthUSDZExportError.self) { try field.heightfield(.init(heightPercent: 151)) }
+    let empty = try EarthBuildingBoxes(request: request)
+    #expect(throws: EarthUSDZExportError.self) { try empty.heightfield(.init()) }
+}
+
+@Test func heightfieldReopensGradientAndSolidUSDZ() async throws
+{
+    let parent = try preparationParent()
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 128, depthMeters: 64)
+    let transform = simd_double4x4(columns: (SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(1, 0, 0, 0), SIMD4(6378137, 0, 0, 1)))
+    let raw = try preparationArchive(parent: parent, count: 1, sourceOverride: roofGridGLB(count: 3), transformOverride: transform, requestOverride: request)
+    let profile = try EarthPreparationProfile()
+    let collection = try await EarthModelPreparer().prepare(archive: raw, directoryURL: parent.appendingPathComponent("prepared"), profile: profile)
+    let identity = try EarthCaptureIdentity(locationName: "Relief", request: raw.request, detailName: "Standard")
+    let exporter = EarthUSDZExporter()
+    let tooSmall = try EarthPreparationProfile(maximumVerticesPerModel: 4)
+    let field = EarthHeightfieldSettings()
+    let refused = try await exporter.preflight(collection: collection, destination: tooSmall, options: field.options, optimization: .init(heightfield: field), identity: identity)
+    #expect(!refused.canExport)
+    for field in [EarthHeightfieldSettings(spacing: .four), .init(spacing: .sixteen, heightPercent: 0, solidSRGB: 0x0080FF)]
+    {
+        let plan = try await exporter.preflight(collection: collection, destination: profile, options: field.options, optimization: .init(heightfield: field), identity: identity)
+        let file = parent.appendingPathComponent("field-\(field.heightPercent).usdz")
+        _ = try await exporter.export(plan: plan, fileURL: file)
+        let metadata = try #require(try await exporter.metadata(fileURL: file))
+        #expect(metadata.formatVersion == 8 && metadata.optimization?.heightfield == field)
+        #expect(metadata.captureIdentity == identity && metadata.voxelCount == nil && metadata.buildingBoxCount == nil)
+        let result = try await EarthUSDZExportReader().read(fileURL: file)
+        let material = try #require(result.materials.first)
+        #expect(result.triangleCount == 2 * (128 / field.spacing.rawValue) * (64 / field.spacing.rawValue))
+        #expect(!material.isUnlit && (material.baseColorTexture != nil) == (field.solidSRGB == nil))
+        if field.solidSRGB != nil { #expect(simd_distance(material.baseColor, SIMD4(0, 0.21586, 1, 1)) < 0.001) }
+    }
+}

@@ -96,6 +96,11 @@ final class EarthBuildingBoxes
         }
     }
 
+    func heightfield(_ settings: EarthHeightfieldSettings) throws -> EarthHeightfieldSurface
+    {
+        try EarthHeightfieldSurface(grid: grid, width: width, depth: depth, step: Self.step, east: east, south: south, settings: settings)
+    }
+
     struct Result: Sendable
     {
         let boxes: [Box]

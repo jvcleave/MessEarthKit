@@ -30,6 +30,27 @@ do
         print("Published batched USDZ, Earth and Compact with \(batches) building \(batches == 1 ? "region" : "regions").")
         exit(0)
     }
+    if option == "--export-heightfield"
+    {
+        let arguments = CommandLine.arguments
+        let usage = EarthImportError.invalidContent("Expected prepared-folder identity.json 4|8|16 height-percent gradient|RRGGBB new.usdz")
+        guard arguments.count == 8, let meters = Int(arguments[4]), let spacing = EarthHeightfieldSettings.Spacing(rawValue: meters),
+              let percent = Int(arguments[5]) else { throw usage }
+        let color = arguments[6]
+        guard color == "gradient" || (color.count == 6 && color.allSatisfy(\.isHexDigit) && UInt32(color, radix: 16) != nil) else { throw usage }
+        let field = EarthHeightfieldSettings(spacing: spacing, heightPercent: percent, solidSRGB: UInt32(color, radix: 16))
+        let identity = try JSONDecoder().decode(EarthCaptureIdentity.self, from: Data(contentsOf: URL(fileURLWithPath: arguments[3])))
+        let collection = try await EarthPreparedCollection.open(directoryURL: URL(fileURLWithPath: arguments[2], isDirectory: true))
+        let destination = try EarthPreparationProfile(name: "Standalone", maximumVerticesPerModel: Int(UInt32.max) / 3, maximumIndicesPerModel: Int(UInt32.max))
+        let exporter = EarthUSDZExporter()
+        let plan = try await exporter.preflight(collection: collection, destination: destination, options: field.options, optimization: .init(heightfield: field), identity: identity)
+        let file = URL(fileURLWithPath: arguments[7])
+        let result = try await exporter.export(plan: plan, fileURL: file)
+        let reopened = try await EarthUSDZExportReader().read(fileURL: file)
+        guard reopened.triangleCount == result.triangleCount, reopened.identity == identity else { throw EarthUSDZExportError.sourceChanged }
+        print("Reopened Heightfield with \(result.vertexCount) vertices, \(result.triangleCount) triangles, \(result.byteCount) bytes.")
+        exit(0)
+    }
     if option == "--export-voxel-city"
     {
         let arguments = CommandLine.arguments

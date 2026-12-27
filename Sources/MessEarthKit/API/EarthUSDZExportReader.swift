@@ -59,6 +59,10 @@ public actor EarthUSDZExportReader
                 let meshNodes = parsed.nodes.keys.filter { $0.hasPrefix("/Model/Geom/Mesh") }
                 guard !meshNodes.isEmpty else { throw EarthUSDZArchiveReader.invalid() }
                 let options = metadata.options(for: model)
+                if metadata.optimization?.heightfield != nil
+                {
+                    guard meshNodes.count == 1, parsed.nodes["/Model/Geom/Mesh0"]?.displayName == "Heightfield" else { throw EarthUSDZArchiveReader.invalid() }
+                }
                 if metadata.voxelCount != nil
                 {
                     guard meshNodes.count == 1, parsed.nodes["/Model/Geom/Mesh0"]?.displayName == "Voxel Grid \(model)" else { throw EarthUSDZArchiveReader.invalid() }
@@ -103,7 +107,12 @@ public actor EarthUSDZExportReader
                 {
                     guard let ordinal = Int(path.dropFirst("/Model/Geom/Mesh".count)) else { throw EarthUSDZArchiveReader.invalid() }
                     let surface = try parsed.surface(mesh: ordinal, options: options)
-                    if metadata.voxelCount != nil
+                    if let field = metadata.optimization?.heightfield
+                    {
+                        guard surface.material.baseColor == EarthUSDZBuildingSettings.linearColor(field.solidSRGB ?? 0xFFFFFF)
+                        else { throw EarthUSDZArchiveReader.invalid() }
+                    }
+                    if metadata.voxelCount != nil || metadata.optimization?.heightfield != nil
                     {
                         guard (surface.texturePath != nil) == options.includeTextures, !surface.material.isUnlit, surface.material.alphaMode == .opaque else { throw EarthUSDZArchiveReader.invalid() }
                     }
@@ -273,7 +282,7 @@ public actor EarthUSDZExportReader
                         return n >= 3 && mesh.vertices.count.isMultiple(of: 6) && mesh.triangleIndices.count.isMultiple(of: 12) && holes >= 0 && holes + 1 <= n / 3
                     }) else { throw EarthUSDZArchiveReader.invalid() }
                 }
-                if metadata.optimization?.usesBuildingBoxes == true || metadata.voxelCount != nil
+                if metadata.optimization?.usesBuildingBoxes == true || metadata.voxelCount != nil || metadata.optimization?.heightfield != nil
                 {
                     guard vertexCount == metadata.vertexCount else { throw EarthUSDZArchiveReader.invalid() }
                 }
