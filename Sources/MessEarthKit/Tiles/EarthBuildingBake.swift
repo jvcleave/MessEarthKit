@@ -184,6 +184,21 @@ final class EarthBuildingBake
         return UInt8(clamping: Int((encoded * 255).rounded()))
     }
 
+    static func surfaceColor(_ u: EarthVertex, _ v: EarthVertex, _ w: EarthVertex, weights t: SIMD3<Float>, material: EarthMaterial, texture: EarthTexture?, pixels: UnsafeBufferPointer<UInt8>) throws -> SIMD3<Float>?
+    {
+        let tint = u.color * t.x + v.color * t.y + w.color * t.z
+        var color = material.baseColor * tint
+        if let texture
+        {
+            let uv = u.textureCoordinate * t.x + v.textureCoordinate * t.y + w.textureCoordinate * t.z
+            guard uv.x.isFinite, uv.y.isFinite else { throw EarthUSDZExportError.sourceChanged }
+            color *= EarthBuildingBake.sample(texture, uv: uv, pixels: pixels)
+        }
+        if material.alphaMode == .mask && color.w < material.alphaCutoff { return nil }
+        guard color.x.isFinite, color.y.isFinite, color.z.isFinite else { throw EarthUSDZExportError.sourceChanged }
+        return SIMD3(color.x, color.y, color.z)
+    }
+
     static func sample(_ image: EarthTexture, uv: SIMD2<Float>, pixels: UnsafeBufferPointer<UInt8>) -> SIMD4<Float>
     {
         func coordinate(_ t: Float, _ extent: Int, _ wrap: EarthTextureWrap) -> Float

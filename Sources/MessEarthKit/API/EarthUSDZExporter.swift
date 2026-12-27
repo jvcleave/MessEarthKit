@@ -241,7 +241,7 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
             else if let segments = heightfieldContourSegmentCount
             {
                 guard columns > 0, rows > 0, segments > 0,
-                      (segments - 1) / EarthHeightfieldContours.batch < (Int(UInt16.max) - 2) / 2,
+                      (segments - 1) / EarthHeightfieldContours.batch < (Int(UInt16.max) - 2) / (options.includeTextures ? 3 : 2),
                       vertexCount.isMultiple(of: 4), vertexCount / 2 == triangleCount, triangleCount.isMultiple(of: 4),
                       (segments * 8 ... segments * 12).contains(triangleCount)
                 else { throw EarthUSDZExportError.sourceChanged }
@@ -426,7 +426,8 @@ public actor EarthUSDZExporter
         if let settings = optimization?.heightfield, let sampler
         {
             let field = try sampler.heightfield(settings)
-            let members = 1 + field.layerCount * 2 + (options.includeTextures ? 1 : 0)
+            let images = settings.contours?.surfaceColors != nil ? field.layerCount : (options.includeTextures ? 1 : 0)
+            let members = 1 + field.layerCount * 2 + images
             guard members < Int(UInt16.max) else { throw EarthUSDZExportError.requirements(["Choose a coarser grid, larger step height or larger contour interval for this many Heightfield layers."]) }
             issues += try EarthGLBExporter.requirementIssues(field.estimate(), profile: destination)
             surface = .heightfield(field)
@@ -552,6 +553,9 @@ public actor EarthUSDZExporter
             { bake = EarthBuildingBake(layouts: (0 ..< buildings.count).map(buildings.layout), staging: staging, coverage: coverage) }
             else if case let .heightfield(field) = plan.surface { bake = field.makeBake(staging: staging) }
             else { bake = nil }
+            let contourColors: EarthContourColors?
+            if case let .heightfield(field) = plan.surface { contourColors = try field.contourSampler() }
+            else { contourColors = nil }
             var groundBake: EarthBuildingBake?
             var groundColor: UInt32?
             if let face = plan.groundFace, let settings = plan.buildingSettings
@@ -586,11 +590,12 @@ public actor EarthUSDZExporter
                         sourceTriangles = try EarthCaptureGeometryEstimate.sum(sourceTriangles, mesh.triangleIndices.count / 3)
                         if plan.surface != nil || plan.buildings != nil
                         {
-                            if bake != nil || groundBake != nil
+                            if bake != nil || groundBake != nil || contourColors != nil
                             {
                                 guard capture.materials.indices.contains(mesh.materialIndex) else { throw EarthUSDZExportError.sourceChanged }
                                 try bake?.consume(mesh, material: capture.materials[mesh.materialIndex])
                                 try groundBake?.consume(mesh, material: capture.materials[mesh.materialIndex])
+                                try contourColors?.consume(mesh, material: capture.materials[mesh.materialIndex])
                             }
                             continue
                         }
@@ -622,7 +627,8 @@ public actor EarthUSDZExporter
             }
             if let surface = plan.surface
             {
-                // Bake one shared projection or ramp for all heightfield layers.
+                try contourColors?.finish()
+                // Only sampled contours require a different palette per layer.
                 let fieldMaterial: EarthMaterial?
                 if case let .heightfield(field) = surface { fieldMaterial = try field.material(bake: bake) }
                 else { fieldMaterial = nil }
@@ -640,7 +646,7 @@ public actor EarthUSDZExporter
                             case let .heightfield(field):
                                 guard let fieldMaterial else { throw EarthUSDZExportError.sourceChanged }
                                 mesh = try field.mesh(layer: layer)
-                                material = fieldMaterial
+                                material = try contourColors?.material(layer: layer) ?? fieldMaterial
                             case let .points(cloud):
                                 (mesh, material) = try cloud.layer(layer)
                             case let .voxels(grid):

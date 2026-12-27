@@ -269,6 +269,12 @@ struct EarthHeightfieldSurface: Sendable
         return EarthBuildingBake(layouts: [.init(overhead: projection, surface: .heightfield)], staging: staging, coverage: texture.extendNearest ? .extendNearest : .neutral)
     }
 
+    func contourSampler() throws -> EarthContourColors?
+    {
+        guard case let .contours(lines) = geometry, let style = settings.contours else { return nil }
+        return try lines.sampler(spacing: settings.spacing.rawValue, style: style)
+    }
+
     func material(bake: EarthBuildingBake?) throws -> EarthMaterial
     {
         if let lines = settings.lines { return lines.material }

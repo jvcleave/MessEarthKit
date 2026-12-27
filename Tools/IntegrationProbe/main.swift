@@ -33,7 +33,7 @@ do
     if option == "--export-heightfield"
     {
         let arguments = CommandLine.arguments
-        let usage = EarthImportError.invalidContent("Expected prepared-folder identity.json 4|8|16 height-percent gradient|RRGGBB|texture-2048-extend|texture-2048-gray|wire-25-RRGGBB|contours-10-25-RRGGBB new.usdz [--terraced step-meters] [--smooth light|medium|strong]")
+        let usage = EarthImportError.invalidContent("Expected prepared-folder identity.json 4|8|16 height-percent gradient|RRGGBB|texture-2048-extend|texture-2048-gray|wire-25-RRGGBB|contours-10-25-RRGGBB|sampled-10-25-RRGGBB new.usdz [--terraced step-meters] [--smooth light|medium|strong]")
         guard [8, 10, 12].contains(arguments.count), let meters = Int(arguments[4]), let spacing = EarthHeightfieldSettings.Spacing(rawValue: meters),
               let percent = Int(arguments[5]) else { throw usage }
         let color = arguments[6]
@@ -57,17 +57,17 @@ do
             guard parts.count == 3, let size = Int(parts[1]), parts[2] == "extend" || parts[2] == "gray" else { throw usage }
             field.texture = .init(longEdge: size, extendNearest: parts[2] == "extend")
         }
-        else if color.hasPrefix("wire-") || color.hasPrefix("contours-")
+        else if color.hasPrefix("wire-") || color.hasPrefix("contours-") || color.hasPrefix("sampled-")
         {
             let parts = color.split(separator: "-", omittingEmptySubsequences: false)
-            let contours = parts[0] == "contours"
+            let contours = parts[0] != "wire"
             guard parts.count == (contours ? 4 : 3), let width = Int(parts[parts.count - 2]),
                   let hex = parts.last, hex.count == 6, hex.allSatisfy(\.isHexDigit), let rgb = UInt32(hex, radix: 16) else { throw usage }
             let line = EarthUSDZWireframeSettings(widthCentimeters: width, sRGB: rgb)
             if contours
             {
                 guard let interval = Int(parts[1]) else { throw usage }
-                field.contours = .init(intervalMeters: interval, line: line)
+                field.contours = .init(intervalMeters: interval, line: line, surfaceColors: parts[0] == "sampled" ? .init() : nil)
             }
             else { field.wireframe = line }
         }

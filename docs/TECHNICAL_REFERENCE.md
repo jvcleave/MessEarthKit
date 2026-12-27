@@ -1042,7 +1042,32 @@ Lit rectangular beams meet at bends. Sharp or very short turns shorten
 the joins. Branches and open ends have caps. Nearby contours may overlap
 at large widths or low height scales. The paths remain in memory while
 the SDK writes layers of up to 16,384 segments. Preflight counts four
-quads per segment and one per cap. No textures or UVs are written.
+quads per segment and one per cap. Solid lines omit textures and UVs.
+
+For colors sampled from the original 3D mesh, set `surfaceColors`.
+
+```swift
+let sampled = EarthHeightfieldSettings(
+    spacing: .eight,
+    contours: .init(intervalMeters: 5,
+                    line: .init(widthCentimeters: 75, sRGB: 0xC6C6C6),
+                    surfaceColors: .init(extendNearest: true)))
+```
+
+Each joint searches nearby source triangles before height scaling.
+Distance is measured in grid spacings horizontally and meters vertically,
+with a maximum combined distance of one. The closest eligible point supplies
+material tint, interpolated vertex color and the original texture sample.
+Masked samples below cutoff are skipped. Blended materials are unsupported.
+A coarse or smoothed contour can miss the wall or pick up a neighbor.
+With extension enabled, missing colors come from the nearest sampled joint
+by distance along connected segments. Otherwise, or when the whole run
+lacks samples, the joint uses `line.sRGB`.
+
+Each layer has a lit material and a 256 × 128 PNG. Two adjacent texels
+per segment interpolate the joint colors along the beam. The geometry and
+triangle count are unchanged. Preflight charges 128 KiB of decoded image
+memory per layer. The joint index and gap filling also use working memory.
 
 The destination budget includes the output mesh and the decoded ramp
 or projected PNG when present. The fine grid uses temporary storage as
@@ -1058,8 +1083,11 @@ under `optimization.heightfield.contours` and the total segment count in
 `optimization.heightfield.terraceStepMeters` and
 `heightfieldTerraceLayerCount`. Version 13 adds
 `optimization.heightfield.smoothing` with `light`, `medium` or `strong`
-and retains the selected appearance's settings and counts. Omitting
-smoothing keeps versions 8–12. All store the source identity, credits and
+and retains the selected appearance's settings and counts. Sampled Contour
+Lines use version 15 with or without smoothing and record
+`optimization.heightfield.contours.surfaceColors.extendNearest`.
+Other appearances without smoothing keep versions 8–12.
+All store the source identity, credits and
 delivered counts. The zero optimization error field does
 not estimate sampling error. Older SDK readers may reject newer versions.
 
@@ -1075,7 +1103,9 @@ swift run --scratch-path "$HOME/Library/Developer/Xcode/DerivedData/MessEarthKit
 Replace `gradient` with `texture-2048-extend` or `texture-2048-gray`
 for a projected image. Substitute any supported long edge for `2048`.
 Use `wire-75-EF8844` for a 75 cm orange grid or `contours-5-65-7EEBFF`
-for 65 cm cyan contours at 5 m intervals. With a gradient, RGB color or
+for 65 cm cyan contours at 5 m intervals. Use `sampled-5-75-C6C6C6`
+for sampled contours with extension and a light gray fallback.
+With a gradient, RGB color or
 projected texture, append `--terraced 10` after the output path for
 10 m steps. Append `--smooth medium` to smooth any appearance. Both
 options may be combined on a filled surface.

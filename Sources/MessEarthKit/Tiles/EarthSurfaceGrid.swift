@@ -62,17 +62,7 @@ final class EarthSurfaceGrid
                     if !sampled && material.alphaMode == .opaque { return SIMD3(repeating: 1) }
                     let u = mesh.vertices[ia], v = mesh.vertices[ib], w = mesh.vertices[ic]
                     let t = SIMD3<Float>(weights)
-                    let tint = u.color * t.x + v.color * t.y + w.color * t.z
-                    var color = material.baseColor * tint
-                    if let texture
-                    {
-                        let uv = u.textureCoordinate * t.x + v.textureCoordinate * t.y + w.textureCoordinate * t.z
-                        guard uv.x.isFinite, uv.y.isFinite else { throw EarthUSDZExportError.sourceChanged }
-                        color *= EarthBuildingBake.sample(texture, uv: uv, pixels: rgba)
-                    }
-                    if material.alphaMode == .mask && color.w < material.alphaCutoff { return nil }
-                    guard color.x.isFinite, color.y.isFinite, color.z.isFinite else { throw EarthUSDZExportError.sourceChanged }
-                    return SIMD3<Double>(SIMD3(color.x, color.y, color.z))
+                    return try EarthBuildingBake.surfaceColor(u, v, w, weights: t, material: material, texture: texture, pixels: rgba).map { SIMD3<Double>($0) }
                 }
             }
         }

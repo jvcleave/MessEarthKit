@@ -5,7 +5,9 @@ import simd
 /// source coordinates until all joins have been found, including at 0% relief.
 struct EarthHeightfieldContours: Sendable
 {
-    static let batch = 16384
+    static let rows = 128
+    static let batch = rows * rows
+    static let width = rows * 2
 
     private struct Joint: Sendable
     {
@@ -36,6 +38,7 @@ struct EarthHeightfieldContours: Sendable
 
     private var joints = [Joint]()
     private var segments = [SIMD2<Int>]()
+    private var samplePositions: [SIMD3<Float>]?
     private var caps = 0
     private let radius: Float
     var count: Int { segments.count }
@@ -104,6 +107,7 @@ struct EarthHeightfieldContours: Sendable
         {
             throw EarthUSDZExportError.requirements(["No contour lines cross the sampled surface. Try a smaller interval, finer grid or an area with more relief."])
         }
+        if style.surfaceColors != nil { samplePositions = joints.map(\.center) }
         for i in joints.indices
         {
             if i.isMultiple(of: 4096) { try Task.checkCancellation() }
@@ -124,7 +128,14 @@ struct EarthHeightfieldContours: Sendable
     func estimate() throws -> EarthCaptureGeometryEstimate
     {
         let faces = count * 4 + caps
-        return try EarthCaptureGeometryEstimate(vertices: faces * 4, indices: faces * 6, textureBytes: 0, textureDimension: 0)
+        let layers = samplePositions == nil ? 0 : 1 + (count - 1) / Self.batch
+        return try EarthCaptureGeometryEstimate(vertices: faces * 4, indices: faces * 6, textureBytes: layers * Self.batch * 8, textureDimension: layers == 0 ? 0 : Self.width)
+    }
+
+    func sampler(spacing: Int, style: EarthHeightfieldSettings.Contours) throws -> EarthContourColors?
+    {
+        guard let samplePositions, let colors = style.surfaceColors else { return nil }
+        return try EarthContourColors(positions: samplePositions, segments: segments, spacing: spacing, interval: style.intervalMeters, extend: colors.extendNearest, fallback: style.line.sRGB)
     }
 
     static func name(layer: Int) -> String { "Contour Lines \(layer + 1)" }
@@ -137,20 +148,23 @@ struct EarthHeightfieldContours: Sendable
         indices.reserveCapacity((end - start) * 24)
         let up = SIMD3<Float>(0, radius, 0)
 
-        func face(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>, _ d: SIMD3<Float>, normal: SIMD3<Float>)
+        // Each beam spans exactly two texel centers. Duplicate each joint
+        // color into both adjacent strips, even across a layer boundary.
+        var startUV = SIMD2<Float>.zero, endUV = SIMD2<Float>.zero
+        func face(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>, _ d: SIMD3<Float>, normal: SIMD3<Float>, ends: SIMD4<Float>)
         {
             let base = UInt32(vertices.count)
-            for p in [a, b, c, d]
+            for (i, p) in [a, b, c, d].enumerated()
             {
-                vertices.append(EarthVertex(position: p, normal: normal, textureCoordinate: .zero, color: SIMD4(repeating: 1)))
+                vertices.append(EarthVertex(position: p, normal: normal, textureCoordinate: ends[i] == 0 ? startUV : endUV, color: SIMD4(repeating: 1)))
             }
             indices.append(contentsOf: [base, base + 1, base + 2, base, base + 2, base + 3])
         }
-        func side(_ a: SIMD3<Float>, _ b: SIMD3<Float>) throws
+        func side(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ from: Float, _ to: Float) throws
         {
             let normal = simd_normalize(simd_cross(up, b - a))
             guard normal.x.isFinite, normal.z.isFinite else { throw EarthUSDZExportError.sourceChanged }
-            face(a + up, b + up, b - up, a - up, normal: normal)
+            face(a + up, b + up, b - up, a - up, normal: normal, ends: SIMD4(from, to, to, from))
         }
         func offset(_ joint: Joint, _ normal: SIMD2<Float>) -> SIMD3<Float>
         {
@@ -162,6 +176,14 @@ struct EarthHeightfieldContours: Sendable
         for i in start ..< end
         {
             if i.isMultiple(of: 512) { try Task.checkCancellation() }
+            if samplePositions != nil
+            {
+                let pixel = i - start
+                let u = (Float((pixel % Self.rows) * 2) + 0.5) / Float(Self.width)
+                let v = (Float(pixel / Self.rows) + 0.5) / Float(Self.rows)
+                startUV = SIMD2(u, v)
+                endUV = SIMD2(u + 1 / Float(Self.width), v)
+            }
             let a = joints[segments[i].x], b = joints[segments[i].y]
             let normal = simd_normalize(SIMD2(a.center.z - b.center.z, b.center.x - a.center.x))
             let left = offset(a, normal), right = offset(b, normal)
@@ -171,18 +193,18 @@ struct EarthHeightfieldContours: Sendable
             // the interior diagonal for both lids so neither folds over.
             if simd_cross(q - p, r - p).y > 0, simd_cross(r - p, s - p).y > 0
             {
-                face(p + up, q + up, r + up, s + up, normal: SIMD3(0, 1, 0))
-                face(p - up, s - up, r - up, q - up, normal: SIMD3(0, -1, 0))
+                face(p + up, q + up, r + up, s + up, normal: SIMD3(0, 1, 0), ends: SIMD4(0, 0, 1, 1))
+                face(p - up, s - up, r - up, q - up, normal: SIMD3(0, -1, 0), ends: SIMD4(0, 1, 1, 0))
             }
             else
             {
-                face(q + up, r + up, s + up, p + up, normal: SIMD3(0, 1, 0))
-                face(q - up, p - up, s - up, r - up, normal: SIMD3(0, -1, 0))
+                face(q + up, r + up, s + up, p + up, normal: SIMD3(0, 1, 0), ends: SIMD4(0, 1, 1, 0))
+                face(q - up, p - up, s - up, r - up, normal: SIMD3(0, -1, 0), ends: SIMD4(0, 0, 1, 1))
             }
-            try side(p, s)
-            try side(r, q)
-            if a.offset == .zero { try side(q, p) }
-            if b.offset == .zero { try side(s, r) }
+            try side(p, s, 0, 1)
+            try side(r, q, 1, 0)
+            if a.offset == .zero { try side(q, p, 0, 0) }
+            if b.offset == .zero { try side(s, r, 1, 1) }
         }
         return EarthMesh(id: 0, name: Self.name(layer: layer), vertices: vertices, triangleIndices: indices, materialIndex: 0)
     }

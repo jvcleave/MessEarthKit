@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- [Contour Lines](docs/TECHNICAL_REFERENCE.md#heightfield-usdz) can sample
+  captured surfaces before height scaling. Choose a fallback color and
+  optionally extend colors along connected lines. Solid remains the default.
+
 - Export and reopen [Point Cloud USDZ](docs/TECHNICAL_REFERENCE.md#point-cloud-usdz)
   with configurable sample spacing, shape, marker size and captured or solid colors.
 

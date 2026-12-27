@@ -1134,6 +1134,40 @@ func heightfieldWiresJoinOnceAndKeepCellCentersAndGapsOpen(width: Int) throws
     #expect(throws: EarthUSDZExportError.self) { try EarthHeightfieldSettings(contours: .init(line: .init(sRGB: 0xFFFFFFF))).validate() }
 }
 
+@Test(arguments: [false, true])
+func heightfieldContoursSampleWallAtOriginalLevelsAndKeepGapsLocal(extend: Bool) throws
+{
+    let vertices = [SIMD3<Float>(0, 5, -1), SIMD3(0, 25, -1), SIMD3(0, 25, 0), SIMD3(0, 5, 0)].map
+    {
+        EarthVertex(position: $0, normal: SIMD3(1, 0, 0), textureCoordinate: SIMD2(($0.y - 5) / 20, 0.5), color: SIMD4(repeating: 1))
+    }
+    let wall = EarthMesh(id: 0, name: "Wall", vertices: vertices, triangleIndices: [0, 1, 2, 0, 2, 3], materialIndex: 0)
+    let png = try EarthTextureRaster.png(pixels: Data([255, 0, 0, 255, 0, 255, 0, 255]), outputWidth: 2, outputHeight: 1)
+    let image = EarthTexture(encodedImage: png, mimeType: "image/png", width: 2, height: 1, wrapS: .clampToEdge, wrapT: .clampToEdge, usesNearestMagnification: false, usesNearestMinification: false, mipmapFilter: .none)
+    let paint = EarthMaterial(name: "Wall", baseColor: SIMD4(repeating: 1), baseColorTexture: image, metallic: 0, roughness: 1, isUnlit: true, isDoubleSided: false, alphaMode: .opaque, alphaCutoff: 0.5)
+    let style = EarthHeightfieldSettings.Contours(line: .init(sRGB: 0x0000FF), surfaceColors: .init(extendNearest: extend))
+    let positions: [SIMD3<Float>] = [SIMD3(0, 0, 0), SIMD3(0, 20, 0), SIMD3(0, 20, 10), SIMD3(0, 0, 11), SIMD3(0, 20, 11), SIMD3(0, 20, 12)]
+    let red: [UInt8] = [255, 0, 0, 255], green: [UInt8] = [0, 255, 0, 255], blue: [UInt8] = [0, 0, 255, 255]
+    for scale in [0, 100]
+    {
+        let lines = try EarthHeightfieldContours(positions: positions, indices: [0, 1, 2, 3, 4, 5], minimum: 0, heightPercent: scale, style: style)
+        let sampler = try #require(try lines.sampler(spacing: 4, style: style))
+        try sampler.consume(wall, material: paint)
+        try sampler.finish()
+        let texture = try #require(try sampler.material(layer: 0).baseColorTexture)
+        let pixels = try texture.decodedRGBA8()
+        let mesh = try lines.mesh()
+        for v in mesh.vertices
+        {
+            let pixel = Int(v.textureCoordinate.x * Float(texture.width))
+            let color = Array(pixels[(pixel * 4) ..< (pixel * 4 + 4)])
+            let covered = v.position.z < 1 || (extend && v.position.z < 10.5)
+            let expected = pixel < 2 ? red : green
+            #expect(color == (covered ? expected : blue))
+        }
+    }
+}
+
 @Test func heightfieldContoursReopenAndChargeActualGeometry() async throws
 {
     let parent = try preparationParent()
@@ -1163,6 +1197,19 @@ func heightfieldWiresJoinOnceAndKeepCellCentersAndGapsOpen(width: Int) throws
     #expect(simd_distance(material.baseColor, SIMD4(0, 0.21586, 1, 1)) < 0.001)
     metadata.heightfieldContourSegmentCount = 1
     #expect(throws: EarthUSDZExportError.self) { try metadata.validate() }
+
+    var sampled = field
+    sampled.contours?.surfaceColors = .init()
+    sampled.smoothing = .light
+    let colored = try await exporter.preflight(collection: collection, destination: profile, options: sampled.options, optimization: .init(heightfield: sampled), identity: identity)
+    let newFile = parent.appendingPathComponent("sampled.usdz")
+    _ = try await exporter.export(plan: colored, fileURL: newFile)
+    let info = try #require(try await exporter.metadata(fileURL: newFile))
+    #expect(info.formatVersion == 15 && info.optimization?.heightfield == sampled)
+    #expect(info.options.includeTextures && info.options.includeTextureCoordinates)
+    let opened = try await EarthUSDZExportReader().read(fileURL: newFile)
+    let lit = try #require(opened.materials.first)
+    #expect(!lit.isUnlit && lit.baseColor == SIMD4(repeating: 1) && lit.baseColorTexture?.width == 256)
 }
 
 @Test func heightfieldContoursKeepWindingAtTightBends() throws

@@ -44,17 +44,31 @@ public struct EarthHeightfieldSettings: Codable, Equatable, Sendable
         }
     }
 
+    /// Sample original capture surfaces at line elevations. The line color
+    /// fills uncovered joints when extension is off or a run has no samples.
+    public struct SurfaceColors: Codable, Equatable, Sendable
+    {
+        public var extendNearest: Bool
+
+        public init(extendNearest: Bool = true)
+        {
+            self.extendNearest = extendNearest
+        }
+    }
+
     /// Trace multiples of the interval in original local meters, then scale the relief.
     public struct Contours: Codable, Equatable, Sendable
     {
         public static let intervals = [1, 2, 5, 10, 20, 50]
         public var intervalMeters: Int
         public var line: EarthUSDZWireframeSettings
+        public var surfaceColors: SurfaceColors?
 
-        public init(intervalMeters: Int = 10, line: EarthUSDZWireframeSettings = .init())
+        public init(intervalMeters: Int = 10, line: EarthUSDZWireframeSettings = .init(), surfaceColors: SurfaceColors? = nil)
         {
             self.intervalMeters = intervalMeters
             self.line = line
+            self.surfaceColors = surfaceColors
         }
     }
 
@@ -111,6 +125,7 @@ public struct EarthHeightfieldSettings: Codable, Equatable, Sendable
 
     var formatVersion: Int
     {
+        if contours?.surfaceColors != nil { return 15 }
         if smoothing != nil { return 13 }
         if terraceStepMeters != nil { return 12 }
         if contours != nil { return 11 }
@@ -122,7 +137,7 @@ public struct EarthHeightfieldSettings: Codable, Equatable, Sendable
 
     public var options: EarthExportOptions
     {
-        let mapped = solidSRGB == nil && lines == nil
+        let mapped = contours?.surfaceColors != nil || (solidSRGB == nil && lines == nil)
         return EarthExportOptions(includeVertexColors: false, includeTextureCoordinates: mapped, includeTextures: mapped)
     }
 }
