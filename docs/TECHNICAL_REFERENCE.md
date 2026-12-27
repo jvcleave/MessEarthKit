@@ -895,10 +895,32 @@ On the continuous sheet, vertical walls become slopes. Overhangs and lower surfa
 cannot be represented. Source opacity and imagery do not affect the heights.
 
 Scale relief above the lowest sampled elevation from 0 to 150 percent.
-At 100 percent the sampled elevations are unchanged. The default gradient
+At 100 percent no additional vertical scale is applied. The default gradient
 maps the original minimum and maximum to a five-texel PNG, even when flat
 at 0 percent. Set `solidSRGB: 0x0080FF` for one opaque sRGB color without
 a texture.
+
+Optional smoothing applies to every Heightfield appearance.
+
+```swift
+let smoothed = EarthHeightfieldSettings(spacing: .four, smoothing: .medium)
+```
+
+Omit `smoothing` to keep the original medians. Choose `.light`, `.medium`
+or `.strong` for 1, 4 or 16 simultaneous averaging passes. Each pass
+moves a node one eighth of the way toward each of its four neighbors,
+summing the changes before updating any elevation. Only edges of complete
+cells participate. Missing connections contribute no change. Flat regions
+remain flat away from transitions. Smoothing can lower peaks, raise valleys
+and remove narrow features. The same strength covers a wider area when
+grid spacing increases.
+
+The filter keeps horizontal positions and the original triangle diagonals.
+Normals and gradient colors follow the filtered heights. The gradient range
+and the reference elevation for scaling and terraces stay tied to the raw
+medians. The projected image and planar UV mapping stay fixed. Contour
+tracing and terrace slicing use the filtered elevations before scaling.
+These appearances can gain or lose geometry as their crossings change.
 
 Set at most one of `solidSRGB`, `texture`, `wireframe` and `contours`.
 For the gradient, solid or projected surface, optionally specify
@@ -1006,7 +1028,10 @@ under `optimization.heightfield.wireframe` and the intersection count in
 under `optimization.heightfield.contours` and the total segment count in
 `heightfieldContourSegmentCount`. Version 12 stores
 `optimization.heightfield.terraceStepMeters` and
-`heightfieldTerraceLayerCount`. All store the source identity, credits and
+`heightfieldTerraceLayerCount`. Version 13 adds
+`optimization.heightfield.smoothing` with `light`, `medium` or `strong`
+and retains the selected appearance's settings and counts. Omitting
+smoothing keeps versions 8–12. All store the source identity, credits and
 delivered counts. The zero optimization error field does
 not estimate sampling error. Older SDK readers may reject newer versions.
 
@@ -1024,7 +1049,9 @@ for a projected image. Substitute any supported long edge for `2048`.
 Use `wire-75-EF8844` for a 75 cm orange grid or `contours-5-65-7EEBFF`
 for 65 cm cyan contours at 5 m intervals. With a gradient, RGB color or
 projected texture, append `--terraced 10` after the output path for
-10 m steps. The probe uses the writer's delivered byte and geometry
+10 m steps. Append `--smooth medium` to smooth any appearance. Both
+options may be combined on a filled surface.
+The probe uses the writer's delivered byte and geometry
 counts when reopening this file. Other clients should supply import
 limits appropriate to their available memory.
 

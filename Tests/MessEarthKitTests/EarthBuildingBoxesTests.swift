@@ -922,7 +922,11 @@ func groundProjectionKeepsRotatedStreetColorsAndExcludesRoofs(extend: Bool) thro
     let terraces = EarthHeightfieldSettings(spacing: .eight, texture: .init(longEdge: 256), terraceStepMeters: 5)
     let tooDetailed = try await exporter.preflight(collection: collection, destination: sheetOnly, options: terraces.options, optimization: .init(heightfield: terraces), identity: identity)
     #expect(!tooDetailed.canExport)
-    for (index, field) in [EarthHeightfieldSettings(spacing: .four), .init(spacing: .sixteen, heightPercent: 0, solidSRGB: 0x0080FF), textured, wire, terraces].enumerated()
+    var smoothedTerraces = terraces
+    smoothedTerraces.smoothing = .medium
+    var smoothedWire = wire
+    smoothedWire.smoothing = .light
+    for (index, field) in [EarthHeightfieldSettings(spacing: .four), .init(spacing: .sixteen, heightPercent: 0, solidSRGB: 0x0080FF), textured, wire, terraces, smoothedTerraces, smoothedWire].enumerated()
     {
         let plan = try await exporter.preflight(collection: collection, destination: profile, options: field.options, optimization: .init(heightfield: field), identity: identity)
         let file = parent.appendingPathComponent("field-\(index).usdz")
@@ -934,7 +938,7 @@ func groundProjectionKeepsRotatedStreetColorsAndExcludesRoofs(extend: Bool) thro
         let material = try #require(result.materials.first)
         if field.wireframe != nil
         {
-            #expect(metadata.formatVersion == 10 && metadata.heightfieldWireNodeCount == 17 * 9)
+            #expect(metadata.formatVersion == (field.smoothing == nil ? 10 : 13) && metadata.heightfieldWireNodeCount == 17 * 9)
             #expect(result.triangleCount == 12 * (17 * 9) + 4 * (16 * 9 + 17 * 8))
             #expect(!material.isUnlit && material.baseColorTexture == nil && !metadata.options.includeTextureCoordinates)
             #expect(simd_distance(material.baseColor, SIMD4(0, 0.21586, 1, 1)) < 0.001)
@@ -945,7 +949,7 @@ func groundProjectionKeepsRotatedStreetColorsAndExcludesRoofs(extend: Bool) thro
         }
         if field.terraceStepMeters != nil
         {
-            #expect(metadata.formatVersion == 12 && metadata.heightfieldTerraceLayerCount == 1)
+            #expect(metadata.formatVersion == (field.smoothing == nil ? 12 : 13) && metadata.heightfieldTerraceLayerCount == 1)
             var invalid = metadata
             invalid.heightfieldTerraceLayerCount = nil
             #expect(throws: EarthUSDZExportError.self) { try invalid.validate() }
@@ -1247,4 +1251,48 @@ func heightfieldWiresJoinOnceAndKeepCellCentersAndGapsOpen(width: Int) throws
     #expect(throws: EarthUSDZExportError.self) { try EarthHeightfieldSettings(terraceStepMeters: 0).validate() }
     #expect(throws: EarthUSDZExportError.self) { try EarthHeightfieldSettings(contours: .init(), terraceStepMeters: 5).validate() }
     #expect(throws: EarthUSDZExportError.self) { try EarthHeightfieldSettings(wireframe: .init(), terraceStepMeters: 10).validate() }
+}
+
+@Test func heightfieldSmoothingKeepsHolesAndProjectionOnRotatedStrips() throws
+{
+    let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 32, depthMeters: 4, rotationDegrees: 30)
+    let sampler = try EarthBuildingBoxes(request: request)
+    let angle = Float.pi / 6
+    // A thin ridge on a low strip, then one missing column and a high, flat strip.
+    try sampler.consume(surface(-16 ... -8, -2 ... 2, height: -5, angle: angle))
+    try sampler.consume(surface(-14 ... -10, -2 ... 2, height: 15, angle: angle))
+    try sampler.consume(surface(0 ... 16, -2 ... 2, height: 80, angle: angle))
+    let east = SIMD3(cos(angle), Float(0), sin(angle))
+    var settings = EarthHeightfieldSettings(spacing: .four, texture: .init(longEdge: 256))
+    let original = try sampler.heightfield(settings).mesh()
+    let left = original.vertices.indices.filter { simd_dot(original.vertices[$0].position, east) < -6 }
+    #expect(left.count == 6 && original.vertices.count == 16)
+    var peak: Float = 15
+    for strength in [EarthHeightfieldSettings.Smoothing.light, .medium, .strong]
+    {
+        settings.smoothing = strength
+        let mesh = try sampler.heightfield(settings).mesh()
+        #expect(mesh.triangleIndices == original.triangleIndices)
+        #expect(mesh.vertices.map(\.textureCoordinate) == original.vertices.map(\.textureCoordinate))
+        let heights = left.map { mesh.vertices[$0].position.y }
+        let maximum = try #require(heights.max())
+        #expect(maximum < peak && maximum > 0)
+        #expect(abs(heights.reduce(0, +) - 10) < 0.0001)
+        peak = maximum
+        for (vertex, baseline) in zip(mesh.vertices, original.vertices)
+        {
+            #expect(vertex.position.x == baseline.position.x && vertex.position.z == baseline.position.z)
+            #expect(vertex.normal.y > 0 && abs(simd_length(vertex.normal) - 1) < 0.00001)
+            if baseline.position.y == 80 { #expect(vertex.position.y == 80) }
+        }
+    }
+    let flat = try sampler.heightfield(.init(spacing: .four, heightPercent: 0, smoothing: .medium)).mesh()
+    let raised = try sampler.heightfield(.init(spacing: .four, heightPercent: 150, smoothing: .medium)).mesh()
+    #expect(flat.vertices.allSatisfy { $0.position.y == -5 && $0.normal.y > 0.999 })
+    #expect(raised.vertices.map(\.textureCoordinate) == flat.vertices.map(\.textureCoordinate))
+    #expect(raised.vertices.map(\.position.y).max() == 122.5)
+    #expect(try sampler.heightfield(.init(spacing: .four, contours: .init(intervalMeters: 10))).contourSegmentCount != nil)
+    // Once the low ridge is smoothed below 10 m, neither strip reaches a crossing.
+    let filtered = EarthHeightfieldSettings(spacing: .four, contours: .init(intervalMeters: 10), smoothing: .strong)
+    #expect(throws: EarthUSDZExportError.self) { try sampler.heightfield(filtered) }
 }

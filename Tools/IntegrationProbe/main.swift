@@ -33,15 +33,23 @@ do
     if option == "--export-heightfield"
     {
         let arguments = CommandLine.arguments
-        let usage = EarthImportError.invalidContent("Expected prepared-folder identity.json 4|8|16 height-percent gradient|RRGGBB|texture-2048-extend|texture-2048-gray|wire-25-RRGGBB|contours-10-25-RRGGBB new.usdz [--terraced step-meters]")
-        guard arguments.count == 8 || arguments.count == 10, let meters = Int(arguments[4]), let spacing = EarthHeightfieldSettings.Spacing(rawValue: meters),
+        let usage = EarthImportError.invalidContent("Expected prepared-folder identity.json 4|8|16 height-percent gradient|RRGGBB|texture-2048-extend|texture-2048-gray|wire-25-RRGGBB|contours-10-25-RRGGBB new.usdz [--terraced step-meters] [--smooth light|medium|strong]")
+        guard [8, 10, 12].contains(arguments.count), let meters = Int(arguments[4]), let spacing = EarthHeightfieldSettings.Spacing(rawValue: meters),
               let percent = Int(arguments[5]) else { throw usage }
         let color = arguments[6]
         var field = EarthHeightfieldSettings(spacing: spacing, heightPercent: percent)
-        if arguments.count == 10
+        for i in stride(from: 8, to: arguments.count, by: 2)
         {
-            guard arguments[8] == "--terraced", let step = Int(arguments[9]) else { throw usage }
-            field.terraceStepMeters = step
+            switch arguments[i]
+            {
+                case "--terraced" where field.terraceStepMeters == nil:
+                    guard let step = Int(arguments[i + 1]) else { throw usage }
+                    field.terraceStepMeters = step
+                case "--smooth" where field.smoothing == nil:
+                    guard let smoothing = EarthHeightfieldSettings.Smoothing(rawValue: arguments[i + 1]) else { throw usage }
+                    field.smoothing = smoothing
+                default: throw usage
+            }
         }
         if color.hasPrefix("texture-")
         {

@@ -148,9 +148,10 @@ struct EarthHeightfieldSurface: Sendable
         let empty = EarthUSDZExportError.requirements(["No complete Heightfield cells. Try a smaller spacing or a different area."])
         guard let low = heights.values.min(), let high = heights.values.max() else { throw empty }
         let slice = settings.contours != nil || settings.terraceStepMeters != nil
-        var connections = EarthHeightfieldWireframe.Connections()
+        let needsConnections = settings.smoothing != nil || settings.wireframe != nil
+        var connections = EarthHeightfieldConnections()
         var lookup = [Int: UInt32]()
-        var positions = [SIMD3<Float>](), normals = [SIMD3<Float>](), coordinates = [SIMD2<Float>]()
+        var positions = [SIMD3<Float>](), coordinates = [SIMD2<Float>]()
         var indices = [UInt32]()
         func vertex(_ id: Int, _ height: Float) throws -> UInt32
         {
@@ -159,36 +160,14 @@ struct EarthHeightfieldSurface: Sendable
             let x = Double(id % columns) - Double(columns - 1) / 2
             let z = Double(id / columns) - Double(rows - 1) / 2
             let p = (east * x + south * z) * spacing
-            let y = slice || settings.heightPercent == 100 ? height : low + (height - low) * (Float(settings.heightPercent) / 100)
-            guard y.isFinite else { throw EarthUSDZExportError.sourceChanged }
-            positions.append(SIMD3(Float(p.x), y, Float(p.y)))
+            positions.append(SIMD3(Float(p.x), height, Float(p.y)))
             lookup[id] = index
-            if settings.wireframe != nil
-            {
-                connections.addNode()
-                return index
-            }
-            if settings.contours != nil { return index }
-            if !slice { normals.append(.zero) }
+            if needsConnections { connections.addNode() }
             if settings.texture != nil
             {
                 coordinates.append(SIMD2(Float(id % columns) / Float(columns - 1), Float(id / columns) / Float(rows - 1)))
             }
-            else if !slice
-            {
-                coordinates.append(Self.rampUV(high > low ? (height - low) / (high - low) : 0))
-            }
             return index
-        }
-        func triangle(_ a: UInt32, _ b: UInt32, _ c: UInt32)
-        {
-            indices.append(contentsOf: [a, b, c])
-            if slice { return }
-            let p = positions[Int(a)]
-            let n = simd_cross(positions[Int(b)] - p, positions[Int(c)] - p)
-            normals[Int(a)] += n
-            normals[Int(b)] += n
-            normals[Int(c)] += n
         }
         // Use the gentler diagonal, with consistent upward winding and shared
         // area-weighted normals. Omit whole quads at missing grid nodes.
@@ -200,23 +179,44 @@ struct EarthHeightfieldSurface: Sendable
                   let h2 = heights[id + columns], let h3 = heights[id + columns + 1] else { continue }
             let a = try vertex(id, h0), b = try vertex(id + 1, h1)
             let c = try vertex(id + columns, h2), d = try vertex(id + columns + 1, h3)
-            if settings.wireframe != nil
-            {
-                connections.addCell(a, b, c, d)
-                continue
-            }
+            if needsConnections { connections.addCell(a, b, c, d) }
+            if settings.wireframe != nil { continue }
             if abs(h0 - h3) < abs(h1 - h2)
             {
-                triangle(a, c, d)
-                triangle(a, d, b)
+                indices.append(contentsOf: [a, c, d, a, d, b])
             }
             else
             {
-                triangle(a, c, b)
-                triangle(b, c, d)
+                indices.append(contentsOf: [a, c, b, b, c, d])
             }
         }
         guard !positions.isEmpty else { throw empty }
+        // Keep the original topology, elevation datum and projection. Filtering
+        // changes only Y. Slice or scale after filtering, never between passes.
+        if let smoothing = settings.smoothing
+        {
+            heights.removeAll()
+            lookup.removeAll()
+            try connections.smooth(&positions, strength: smoothing)
+            if settings.wireframe == nil { connections = .init() }
+        }
+        if !slice
+        {
+            let ramp = settings.wireframe == nil && settings.texture == nil
+            if ramp { coordinates.reserveCapacity(positions.count) }
+            for i in positions.indices
+            {
+                if i.isMultiple(of: 4096) { try Task.checkCancellation() }
+                let height = positions[i].y
+                if ramp { coordinates.append(Self.rampUV(high > low ? (height - low) / (high - low) : 0)) }
+                if settings.heightPercent != 100
+                {
+                    let y = low + (height - low) * (Float(settings.heightPercent) / 100)
+                    guard y.isFinite else { throw EarthUSDZExportError.sourceChanged }
+                    positions[i].y = y
+                }
+            }
+        }
         if let wire = settings.wireframe
         {
             geometry = .grid(EarthHeightfieldWireframe(positions: positions, connections: connections, east: east, south: south, widthCentimeters: wire.widthCentimeters))
@@ -239,6 +239,16 @@ struct EarthHeightfieldSurface: Sendable
                 heightPercent: settings.heightPercent
             ))
             return
+        }
+        var normals = [SIMD3<Float>](repeating: .zero, count: positions.count)
+        for i in stride(from: 0, to: indices.count, by: 3)
+        {
+            if i.isMultiple(of: 3072) { try Task.checkCancellation() }
+            let a = Int(indices[i]), b = Int(indices[i + 1]), c = Int(indices[i + 2])
+            let n = simd_cross(positions[b] - positions[a], positions[c] - positions[a])
+            normals[a] += n
+            normals[b] += n
+            normals[c] += n
         }
         var vertices = [EarthVertex]()
         vertices.reserveCapacity(positions.count)

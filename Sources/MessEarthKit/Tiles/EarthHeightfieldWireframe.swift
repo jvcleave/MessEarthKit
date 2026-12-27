@@ -7,40 +7,12 @@ struct EarthHeightfieldWireframe: Sendable
 {
     static let batch = 16384
 
-    struct Connections: Sendable
-    {
-        // Neighbor indices in north, east, south, west order.
-        private(set) var links = [SIMD4<UInt32>]()
-        private(set) var edges = 0
-
-        mutating func addNode()
-        {
-            links.append(SIMD4(repeating: .max))
-        }
-
-        mutating func addCell(_ a: UInt32, _ b: UInt32, _ c: UInt32, _ d: UInt32)
-        {
-            connect(a, b, side: 1)
-            connect(c, d, side: 1)
-            connect(a, c, side: 2)
-            connect(b, d, side: 2)
-        }
-
-        private mutating func connect(_ start: UInt32, _ end: UInt32, side: Int)
-        {
-            guard links[Int(start)][side] == .max else { return }
-            links[Int(start)][side] = end
-            links[Int(end)][(side + 2) % 4] = start
-            edges += 1
-        }
-    }
-
     let positions: [SIMD3<Float>]
-    let connections: Connections
+    let connections: EarthHeightfieldConnections
     private let offsets: [SIMD3<Float>]
     private let up: SIMD3<Float>
 
-    init(positions: [SIMD3<Float>], connections: Connections, east: SIMD2<Double>, south: SIMD2<Double>, widthCentimeters: Int)
+    init(positions: [SIMD3<Float>], connections: EarthHeightfieldConnections, east: SIMD2<Double>, south: SIMD2<Double>, widthCentimeters: Int)
     {
         self.positions = positions
         self.connections = connections
