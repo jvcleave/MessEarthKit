@@ -4,24 +4,7 @@ import Foundation
 public struct EarthUSDZBuildingSettings: Codable, Equatable, Sendable
 {
     /// Lit square beams inset from the fitted bounds. Narrow tiers limit width to one third of the shortest side.
-    public struct Wireframe: Codable, Equatable, Sendable
-    {
-        public static let widths = 5 ... 200
-        public var widthCentimeters: Int
-        /// Packed 0xRRGGBB in sRGB.
-        public var sRGB: UInt32
-
-        public init(widthCentimeters: Int = 25, sRGB: UInt32 = 0xFFFFFF)
-        {
-            self.widthCentimeters = widthCentimeters
-            self.sRGB = sRGB
-        }
-
-        var material: EarthMaterial
-        {
-            EarthMaterial(name: "Wireframe", baseColor: EarthUSDZBuildingSettings.linearColor(sRGB), baseColorTexture: nil, metallic: 0, roughness: 0.45, isUnlit: false, isDoubleSided: false, alphaMode: .opaque, alphaCutoff: 0.5)
-        }
-    }
+    public typealias Wireframe = EarthUSDZWireframeSettings
 
     public enum Ground: Codable, Equatable, Sendable
     {
@@ -45,10 +28,7 @@ public struct EarthUSDZBuildingSettings: Codable, Equatable, Sendable
 
     public func validate() throws
     {
-        if let wireframe
-        {
-            guard Wireframe.widths.contains(wireframe.widthCentimeters), wireframe.sRGB <= 0xFFFFFF else { throw EarthUSDZExportError.invalidOptions }
-        }
+        try wireframe?.validate()
         switch ground
         {
             case .none: break

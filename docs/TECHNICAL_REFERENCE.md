@@ -900,8 +900,8 @@ maps the original minimum and maximum to a five-texel PNG, even when flat
 at 0 percent. Set `solidSRGB: 0x0080FF` for one opaque sRGB color without
 a texture.
 
-Choose a projected color image with the following settings. Leave
-`solidSRGB` unset when supplying a texture.
+Set at most one of `solidSRGB`, `texture` and `wireframe`. For a projected
+color image, use the following settings.
 
 ```swift
 let textured = EarthHeightfieldSettings(
@@ -920,14 +920,38 @@ the nearest observed color fills unsampled pixels. Set `extendNearest`
 to `false` to leave them light gray. Neither choice creates geometry
 at missing cells. A projection with no visible colors fails explicitly.
 
+For an open Wireframe Grid, choose the line width in centimeters and a
+packed sRGB color. The defaults are 25 cm and white.
+
+```swift
+let grid = EarthHeightfieldSettings(
+    spacing: .eight, heightPercent: 60,
+    wireframe: .init(widthCentimeters: 75, sRGB: 0xEF8844))
+```
+
+Each complete cell contributes its four perimeter edges. Adjacent cells
+share a single run. The grid has open centers, no diagonal beams, no UVs
+and no textures. The lit, opaque beams meet at square joints. The width
+(5–200 cm) is measured from above and the same thickness is applied
+vertically. On steep slopes the perpendicular thickness is smaller.
+The outer beams project half a width beyond the outer grid nodes.
+
+Preflight counts six quads per joint plus two per unique edge. Each
+edge replaces two joint faces with four beam faces. The SDK stores
+connections and positions in memory and generates meshes in layers of
+up to 16,384 joints. A run crossing a layer boundary belongs to its
+west or north joint. Choose wider spacing to reduce file size.
+
 The destination budget includes the output mesh and the decoded ramp
 or projected PNG when present. The fine grid uses temporary storage as
 needed. The coarse grid, mesh and projection canvas must fit in memory.
 
 Version 8 retains the gradient and solid profiles. Version 9 records the
 projected texture settings under `optimization.heightfield.texture` and
-checks the PNG dimensions on reopen. Both store the source identity,
-credits and delivered counts. The zero optimization error field does
+checks the PNG dimensions on reopen. Version 10 stores the wire settings
+under `optimization.heightfield.wireframe` and the intersection count in
+`heightfieldWireNodeCount`. All store the source identity, credits and
+delivered counts. The zero optimization error field does
 not estimate sampling error. Older SDK readers may reject newer versions.
 
 To export and reopen an offline example, use the integration probe with a
@@ -941,6 +965,7 @@ swift run --scratch-path "$HOME/Library/Developer/Xcode/DerivedData/MessEarthKit
 
 Replace `gradient` with `texture-2048-extend` or `texture-2048-gray`
 for a projected image. Substitute any supported long edge for `2048`.
+Use `wire-75-EF8844` for a 75 cm orange grid.
 
 ### Voxel Grid USDZ
 

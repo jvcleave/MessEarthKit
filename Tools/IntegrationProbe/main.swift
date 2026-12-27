@@ -33,7 +33,7 @@ do
     if option == "--export-heightfield"
     {
         let arguments = CommandLine.arguments
-        let usage = EarthImportError.invalidContent("Expected prepared-folder identity.json 4|8|16 height-percent gradient|RRGGBB|texture-2048-extend|texture-2048-gray new.usdz")
+        let usage = EarthImportError.invalidContent("Expected prepared-folder identity.json 4|8|16 height-percent gradient|RRGGBB|texture-2048-extend|texture-2048-gray|wire-25-RRGGBB new.usdz")
         guard arguments.count == 8, let meters = Int(arguments[4]), let spacing = EarthHeightfieldSettings.Spacing(rawValue: meters),
               let percent = Int(arguments[5]) else { throw usage }
         let color = arguments[6]
@@ -43,6 +43,13 @@ do
             let parts = color.split(separator: "-", omittingEmptySubsequences: false)
             guard parts.count == 3, let size = Int(parts[1]), parts[2] == "extend" || parts[2] == "gray" else { throw usage }
             field.texture = .init(longEdge: size, extendNearest: parts[2] == "extend")
+        }
+        else if color.hasPrefix("wire-")
+        {
+            let parts = color.split(separator: "-", omittingEmptySubsequences: false)
+            guard parts.count == 3, let width = Int(parts[1]), parts[2].count == 6, parts[2].allSatisfy(\.isHexDigit),
+                  let rgb = UInt32(parts[2], radix: 16) else { throw usage }
+            field.wireframe = .init(widthCentimeters: width, sRGB: rgb)
         }
         else if color != "gradient"
         {

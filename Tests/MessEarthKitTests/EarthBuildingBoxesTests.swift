@@ -875,7 +875,7 @@ func groundProjectionKeepsRotatedStreetColorsAndExcludesRoofs(extend: Bool) thro
     { try field.consume(surface(range, -8 ... 8, height: -5, angle: angle)) }
     try field.consume(surface(-6 ... 6, -8 ... 8, height: 15, angle: angle))
     try field.consume(surface(-1 ... 1, -1 ... 1, height: 100, angle: angle))
-    let mesh = try field.heightfield(.init(spacing: .eight, heightPercent: 150)).mesh
+    let mesh = try field.heightfield(.init(spacing: .eight, heightPercent: 150)).mesh()
     // Missing column at -48 removes two strips of quads. A narrow spike
     // cannot displace the median roof at the seam between the source parts.
     #expect(mesh.triangleIndices.count == 30 * 2 * 6)
@@ -888,7 +888,7 @@ func groundProjectionKeepsRotatedStreetColorsAndExcludesRoofs(extend: Bool) thro
         #expect(v.position.y == (abs(east) < 1 ? 25 : -5))
         #expect(v.normal.y > 0 && abs(simd_length(v.normal) - 1) < 1e-5)
     }
-    let flat = try field.heightfield(.init(spacing: .eight, heightPercent: 0)).mesh
+    let flat = try field.heightfield(.init(spacing: .eight, heightPercent: 0)).mesh()
     #expect(flat.triangleIndices == mesh.triangleIndices)
     #expect(flat.vertices.allSatisfy { $0.position.y == -5 && $0.normal.y > 0.999 })
     #expect(throws: EarthUSDZExportError.self) { try field.heightfield(.init(heightPercent: 151)) }
@@ -915,16 +915,32 @@ func groundProjectionKeepsRotatedStreetColorsAndExcludesRoofs(extend: Bool) thro
     let small = try EarthPreparationProfile(maximumDecodedTextureBytesPerModel: 256 * 128 * 4 - 1)
     let overBudget = try await exporter.preflight(collection: collection, destination: small, options: textured.options, optimization: .init(heightfield: textured), identity: identity)
     #expect(!overBudget.canExport)
-    for field in [EarthHeightfieldSettings(spacing: .four), .init(spacing: .sixteen, heightPercent: 0, solidSRGB: 0x0080FF), textured]
+    let wire = EarthHeightfieldSettings(spacing: .eight, heightPercent: 50, wireframe: .init(widthCentimeters: 40, sRGB: 0x0080FF))
+    let sheetOnly = try EarthPreparationProfile(maximumVerticesPerModel: 17 * 9)
+    let oversized = try await exporter.preflight(collection: collection, destination: sheetOnly, options: wire.options, optimization: .init(heightfield: wire), identity: identity)
+    #expect(!oversized.canExport)
+    for field in [EarthHeightfieldSettings(spacing: .four), .init(spacing: .sixteen, heightPercent: 0, solidSRGB: 0x0080FF), textured, wire]
     {
         let plan = try await exporter.preflight(collection: collection, destination: profile, options: field.options, optimization: .init(heightfield: field), identity: identity)
         let file = parent.appendingPathComponent("field-\(field.heightPercent).usdz")
         _ = try await exporter.export(plan: plan, fileURL: file)
         let metadata = try #require(try await exporter.metadata(fileURL: file))
-        #expect(metadata.formatVersion == (field.texture == nil ? 8 : 9) && metadata.optimization?.heightfield == field)
+        #expect(metadata.optimization?.heightfield == field)
         #expect(metadata.captureIdentity == identity && metadata.voxelCount == nil && metadata.buildingBoxCount == nil)
         let result = try await EarthUSDZExportReader().read(fileURL: file)
         let material = try #require(result.materials.first)
+        if field.wireframe != nil
+        {
+            #expect(metadata.formatVersion == 10 && metadata.heightfieldWireNodeCount == 17 * 9)
+            #expect(result.triangleCount == 12 * (17 * 9) + 4 * (16 * 9 + 17 * 8))
+            #expect(!material.isUnlit && material.baseColorTexture == nil && !metadata.options.includeTextureCoordinates)
+            #expect(simd_distance(material.baseColor, SIMD4(0, 0.21586, 1, 1)) < 0.001)
+            var invalid = metadata
+            invalid.heightfieldWireNodeCount = 1
+            #expect(throws: EarthUSDZExportError.self) { try invalid.validate() }
+            continue
+        }
+        #expect(metadata.formatVersion == (field.texture == nil ? 8 : 9) && metadata.heightfieldWireNodeCount == nil)
         #expect(result.triangleCount == 2 * (128 / field.spacing.rawValue) * (64 / field.spacing.rawValue))
         #expect(!material.isUnlit && (material.baseColorTexture != nil) == (field.solidSRGB == nil))
         if field.texture != nil
@@ -982,8 +998,9 @@ func heightfieldProjectsHighestVisibleTextureAcrossRotatedParts(extend: Bool) th
     #expect(pixel(192, 8) == (extend ? [0, 255, 0, 255] : [215, 219, 223, 255]))
     settings.heightPercent = 150
     let raised = try sampler.heightfield(settings)
-    #expect(raised.mesh.vertices.map(\.textureCoordinate) == field.mesh.vertices.map(\.textureCoordinate))
-    for v in field.mesh.vertices
+    let flatMesh = try field.mesh(), raisedMesh = try raised.mesh()
+    #expect(raisedMesh.vertices.map(\.textureCoordinate) == flatMesh.vertices.map(\.textureCoordinate))
+    for v in flatMesh.vertices
     {
         let expected = SIMD2(v.position.z / 16, -v.position.x / 8) + 0.5
         #expect(simd_distance(v.textureCoordinate, expected) < 1e-5)
@@ -992,4 +1009,49 @@ func heightfieldProjectsHighestVisibleTextureAcrossRotatedParts(extend: Bool) th
     #expect(throws: EarthUSDZExportError.self) { try raised.material(bake: empty) }
     #expect(throws: EarthUSDZExportError.self) { try EarthHeightfieldSettings(solidSRGB: 0, texture: .init()).validate() }
     #expect(throws: EarthUSDZExportError.self) { try EarthHeightfieldSettings(texture: .init(longEdge: -1)).validate() }
+}
+
+@Test(arguments: [5, 50, 200])
+func heightfieldWiresJoinOnceAndKeepCellCentersAndGapsOpen(width: Int) throws
+{
+    // Two strips of 2 and 4 complete cells, separated by one missing column.
+    let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 32, depthMeters: 4, rotationDegrees: 30)
+    let sampler = try EarthBuildingBoxes(request: request)
+    let angle = Float.pi / 6
+    for x: ClosedRange<Float> in [-16 ... -8, 0 ... 16]
+    { try sampler.consume(surface(x, -2 ... 2, height: -5, angle: angle)) }
+    try sampler.consume(surface(-14 ... -10, -2 ... 2, height: 15, angle: angle))
+    let grid = try sampler.heightfield(.init(spacing: .four, heightPercent: 150, wireframe: .init(widthCentimeters: width)))
+    let mesh = try grid.mesh()
+    #expect(grid.wireNodeCount == 16)
+    #expect(try grid.estimate().vertexCount == mesh.vertices.count)
+    #expect(try grid.estimate().indexCount == mesh.triangleIndices.count)
+    let radius = Float(width) / 200
+    #expect(mesh.vertices.map(\.position.y).min() == -5 - radius)
+    #expect(mesh.vertices.map(\.position.y).max() == 25 + radius)
+    let east = SIMD3(cos(angle), Float(0), sin(angle))
+    let south = SIMD3(-east.z, Float(0), east.x)
+    var edges: [[SIMD3<Float>]: Int] = [:]
+    var volume: Double = 0
+    for i in stride(from: 0, to: mesh.triangleIndices.count, by: 3)
+    {
+        let vertices = mesh.triangleIndices[i ..< i + 3].map { mesh.vertices[Int($0)] }
+        let points = vertices.map(\.position)
+        let cross = simd_cross(points[1] - points[0], points[2] - points[0])
+        #expect(simd_dot(simd_normalize(cross), vertices[0].normal) > 0.999)
+        volume += Double(simd_dot(points[0], cross)) / 6
+        for j in 0 ..< 3 { edges[[points[j], points[(j + 1) % 3]], default: 0] += 1 }
+        let x = points.map { simd_dot($0, east) }, z = points.map { simd_dot($0, south) }
+        #expect(x.allSatisfy { $0 < -6 } || x.allSatisfy { $0 > -2 })
+        // Each triangle must fit entirely inside a row or column band.
+        let center = (x[0] / 4).rounded() * 4
+        #expect(x.allSatisfy { abs($0 - center) <= radius + 0.0001 } || z.allSatisfy { abs($0 - 2) <= radius + 0.0001 } || z.allSatisfy { abs($0 + 2) <= radius + 0.0001 })
+    }
+    #expect(edges.allSatisfy { pair, count in count == 1 && edges[Array(pair.reversed())] == 1 })
+    let w = Double(width) / 100
+    // 16 cubic joints plus 20 distinct runs with a vertical cross section.
+    #expect(abs(volume - (16 * w + 20 * (4 - w)) * w * w) < 0.002)
+    #expect(throws: EarthUSDZExportError.self) { try EarthHeightfieldSettings(texture: .init(), wireframe: .init()).validate() }
+    #expect(throws: EarthUSDZExportError.self) { try EarthHeightfieldSettings(solidSRGB: 0, wireframe: .init()).validate() }
+    #expect(throws: EarthUSDZExportError.self) { try EarthHeightfieldSettings(wireframe: .init(widthCentimeters: 201)).validate() }
 }

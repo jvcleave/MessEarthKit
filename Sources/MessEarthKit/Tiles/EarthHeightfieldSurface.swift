@@ -5,15 +5,43 @@ import simd
 /// owns the fine samples within half a spacing, including across tile seams.
 struct EarthHeightfieldSurface: Sendable
 {
-    let mesh: EarthMesh
+    private enum Geometry: Sendable
+    {
+        case sheet(EarthMesh)
+        case grid(EarthHeightfieldWireframe)
+    }
+
+    private let geometry: Geometry
     let projection: EarthBuildingAtlas.Face?
     private let settings: EarthHeightfieldSettings
 
+    var wireNodeCount: Int?
+    {
+        if case let .grid(grid) = geometry { return grid.positions.count }
+        return nil
+    }
+
+    var layerCount: Int { 1 + ((wireNodeCount ?? 1) - 1) / EarthHeightfieldWireframe.batch }
+
+    func mesh(layer: Int = 0) throws -> EarthMesh
+    {
+        switch geometry
+        {
+            case let .sheet(mesh): mesh
+            case let .grid(grid): try grid.mesh(layer: layer)
+        }
+    }
+
     func estimate() throws -> EarthCaptureGeometryEstimate
     {
-        let width = projection?.width ?? (settings.solidSRGB == nil ? Self.ramp.count : 0)
-        let height = projection?.height ?? 1
-        return try EarthCaptureGeometryEstimate(vertices: mesh.vertices.count, indices: mesh.triangleIndices.count, textureBytes: width * height * 4, textureDimension: max(width, height))
+        switch geometry
+        {
+            case let .grid(grid): return try grid.estimate()
+            case let .sheet(mesh):
+                let width = projection?.width ?? (settings.solidSRGB == nil ? Self.ramp.count : 0)
+                let height = projection?.height ?? 1
+                return try EarthCaptureGeometryEstimate(vertices: mesh.vertices.count, indices: mesh.triangleIndices.count, textureBytes: width * height * 4, textureDimension: max(width, height))
+        }
     }
 
     init(grid: EarthBuildingGrid, width: Int, depth: Int, step: Double, east: SIMD2<Double>, south: SIMD2<Double>, settings: EarthHeightfieldSettings) throws
@@ -97,6 +125,7 @@ struct EarthHeightfieldSurface: Sendable
 
         let empty = EarthUSDZExportError.requirements(["No complete Heightfield cells. Try a smaller spacing or a different area."])
         guard let low = heights.values.min(), let high = heights.values.max() else { throw empty }
+        var connections = EarthHeightfieldWireframe.Connections()
         var lookup = [Int: UInt32]()
         var positions = [SIMD3<Float>](), normals = [SIMD3<Float>](), coordinates = [SIMD2<Float>]()
         var indices = [UInt32]()
@@ -110,6 +139,12 @@ struct EarthHeightfieldSurface: Sendable
             let y = settings.heightPercent == 100 ? height : low + (height - low) * (Float(settings.heightPercent) / 100)
             guard y.isFinite else { throw EarthUSDZExportError.sourceChanged }
             positions.append(SIMD3(Float(p.x), y, Float(p.y)))
+            lookup[id] = index
+            if settings.wireframe != nil
+            {
+                connections.addNode()
+                return index
+            }
             normals.append(.zero)
             if settings.texture != nil
             {
@@ -120,7 +155,6 @@ struct EarthHeightfieldSurface: Sendable
                 let fraction = high > low ? (height - low) / (high - low) : 0
                 coordinates.append(SIMD2((0.5 + fraction * Float(Self.ramp.count - 1)) / Float(Self.ramp.count), 0.5))
             }
-            lookup[id] = index
             return index
         }
         func triangle(_ a: UInt32, _ b: UInt32, _ c: UInt32)
@@ -142,6 +176,11 @@ struct EarthHeightfieldSurface: Sendable
                   let h2 = heights[id + columns], let h3 = heights[id + columns + 1] else { continue }
             let a = try vertex(id, h0), b = try vertex(id + 1, h1)
             let c = try vertex(id + columns, h2), d = try vertex(id + columns + 1, h3)
+            if settings.wireframe != nil
+            {
+                connections.addCell(a, b, c, d)
+                continue
+            }
             if abs(h0 - h3) < abs(h1 - h2)
             {
                 triangle(a, c, d)
@@ -153,7 +192,12 @@ struct EarthHeightfieldSurface: Sendable
                 triangle(b, c, d)
             }
         }
-        guard !indices.isEmpty else { throw empty }
+        guard !positions.isEmpty else { throw empty }
+        if let wire = settings.wireframe
+        {
+            geometry = .grid(EarthHeightfieldWireframe(positions: positions, connections: connections, east: east, south: south, widthCentimeters: wire.widthCentimeters))
+            return
+        }
         var vertices = [EarthVertex]()
         vertices.reserveCapacity(positions.count)
         for i in positions.indices
@@ -164,7 +208,7 @@ struct EarthHeightfieldSurface: Sendable
             guard normal.y > 0, uv.x.isFinite, uv.y.isFinite else { throw EarthUSDZExportError.sourceChanged }
             vertices.append(EarthVertex(position: positions[i], normal: normal, textureCoordinate: uv, color: SIMD4(repeating: 1)))
         }
-        mesh = EarthMesh(id: 0, name: "Heightfield", vertices: vertices, triangleIndices: indices, materialIndex: 0)
+        geometry = .sheet(EarthMesh(id: 0, name: "Heightfield", vertices: vertices, triangleIndices: indices, materialIndex: 0))
     }
 
     func makeBake(staging: URL) -> EarthBuildingBake?
@@ -175,6 +219,7 @@ struct EarthHeightfieldSurface: Sendable
 
     func material(bake: EarthBuildingBake?) throws -> EarthMaterial
     {
+        if let wire = settings.wireframe { return wire.material }
         var texture: EarthTexture?
         if settings.texture != nil
         {

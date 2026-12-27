@@ -29,7 +29,7 @@ public struct EarthUSDZExportPlan: Sendable
             switch self
             {
                 case let .voxels(grid): grid.layerCount
-                case .heightfield: 1
+                case let .heightfield(field): field.layerCount
             }
         }
 
@@ -38,7 +38,7 @@ public struct EarthUSDZExportPlan: Sendable
             switch self
             {
                 case let .voxels(grid): try grid.layer(index)
-                case let .heightfield(field): (field.mesh, try field.material(bake: bake))
+                case let .heightfield(field): (try field.mesh(layer: index), try field.material(bake: bake))
             }
         }
     }
@@ -96,6 +96,8 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
     public let lowCoverageFaceCount: Int?
     /// Number of cells with at least one exposed face.
     public internal(set) var voxelCount: Int?
+    /// Version 10 counts unique grid intersections across all wireframe layers.
+    public internal(set) var heightfieldWireNodeCount: Int?
     public internal(set) var buildingSettings: EarthUSDZBuildingSettings?
     public internal(set) var buildingBatches: [[EarthUSDZBoxReference]]?
 
@@ -115,6 +117,7 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
 
     var layerIDs: [Int]
     {
+        if let count = heightfieldWireNodeCount { return Array(1 ... (1 + (count - 1) / EarthHeightfieldWireframe.batch)) }
         if optimization?.heightfield != nil { return [1] }
         if let voxelCount { return Array(1 ... (1 + (voxelCount - 1) / EarthVoxelSurface.batch)) }
         guard let buildingMeshCount else { return selectedModels }
@@ -157,6 +160,7 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
                   buildingSettings.spatialBatches == (buildingBatches != nil) else { throw EarthUSDZExportError.sourceChanged }
         }
         else if buildingBatches != nil { throw EarthUSDZExportError.sourceChanged }
+        guard (heightfieldWireNodeCount != nil) == (optimization?.heightfield?.wireframe != nil) else { throw EarthUSDZExportError.sourceChanged }
         if let wireframeBoxes
         {
             guard formatVersion == 6, buildingSettings?.wireframe != nil,
@@ -196,16 +200,29 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
         else if let field = optimization?.heightfield
         {
             try field.validate()
-            guard formatVersion == (field.texture == nil ? 8 : 9), let captureIdentity, preparationComplete, coversEntireSource, maximumErrorMeters == 0,
+            guard formatVersion == field.formatVersion, let captureIdentity, preparationComplete, coversEntireSource, maximumErrorMeters == 0,
                   glbDestinationProfile == nil, buildingGroundMeters == nil, incompleteBoxCount == nil,
-                  options == field.options, triangleCount > 0, triangleCount.isMultiple(of: 2), vertexCount >= 4,
-                  vertexCount > triangleCount / 2, (vertexCount - 1) / 2 < triangleCount
+                  options == field.options, triangleCount > 0, triangleCount.isMultiple(of: 2), vertexCount >= 4
             else { throw EarthUSDZExportError.sourceChanged }
             let spacing = Double(field.spacing.rawValue)
             let columns = Int(captureIdentity.request.widthMeters / spacing)
             let rows = Int(captureIdentity.request.depthMeters / spacing)
-            guard triangleCount / 2 <= columns * rows, vertexCount <= (columns + 1) * (rows + 1)
-            else { throw EarthUSDZExportError.sourceChanged }
+            let capacity = (columns + 1) * (rows + 1)
+            if let nodes = heightfieldWireNodeCount
+            {
+                // Every joint belongs to at least one complete quad, so its degree is 2...4.
+                guard nodes >= 4, nodes <= capacity, (nodes - 1) / EarthHeightfieldWireframe.batch < (Int(UInt16.max) - 2) / 2,
+                      vertexCount.isMultiple(of: 4), vertexCount / 2 == triangleCount, triangleCount.isMultiple(of: 4)
+                else { throw EarthUSDZExportError.sourceChanged }
+                let edges = triangleCount / 4 - nodes * 3
+                guard edges >= nodes, edges <= nodes * 2, edges <= columns * (rows + 1) + rows * (columns + 1)
+                else { throw EarthUSDZExportError.sourceChanged }
+            }
+            else
+            {
+                guard vertexCount > triangleCount / 2, (vertexCount - 1) / 2 < triangleCount,
+                      triangleCount / 2 <= columns * rows, vertexCount <= capacity else { throw EarthUSDZExportError.sourceChanged }
+            }
         }
         else if let grid = optimization?.voxelGrid
         {
@@ -360,6 +377,7 @@ public actor EarthUSDZExporter
         if let settings = optimization?.heightfield, let sampler
         {
             let field = try sampler.heightfield(settings)
+            guard 1 + field.layerCount * 2 < Int(UInt16.max) else { throw EarthUSDZExportError.requirements(["Choose a coarser spacing for this many Heightfield Grid layers."]) }
             issues += try EarthGLBExporter.requirementIssues(field.estimate(), profile: destination)
             surface = .heightfield(field)
         }
@@ -641,7 +659,7 @@ public actor EarthUSDZExporter
                 triangles = (plan.buildingSettings?.wireframe == nil ? buildings.triangleCount : buildings.count * EarthBuildingWireframe.trianglesPerBox) + (plan.groundFace == nil ? 0 : 2)
             }
             let version: Int
-            if let field = plan.optimization?.heightfield { version = field.texture == nil ? 8 : 9 }
+            if let field = plan.optimization?.heightfield { version = field.formatVersion }
             else if plan.voxelCount != nil { version = 7 }
             else if let settings = plan.buildingSettings { version = settings.wireframe == nil ? 4 : 6 }
             else if plan.buildings != nil { version = plan.footprintCount == nil ? 2 : 3 }
@@ -672,6 +690,7 @@ public actor EarthUSDZExporter
                 lowCoverageFaceCount: plan.buildings == nil ? nil : bake?.lowCoverageFaceCount
             )
             metadata.voxelCount = plan.voxelCount
+            if case let .heightfield(field) = plan.surface { metadata.heightfieldWireNodeCount = field.wireNodeCount }
             metadata.buildingSettings = plan.buildingSettings
             if plan.buildingSettings?.wireframe != nil, let buildings = plan.buildings
             {

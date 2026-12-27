@@ -1,6 +1,6 @@
 import Foundation
 
-/// A lit sheet sampled in the rotated capture frame. Empty neighborhoods stay open.
+/// A lit sheet or grid sampled in the rotated capture frame. Empty neighborhoods stay open.
 public struct EarthHeightfieldSettings: Codable, Equatable, Sendable
 {
     public enum Spacing: Int, CaseIterable, Codable, Sendable
@@ -31,20 +31,28 @@ public struct EarthHeightfieldSettings: Codable, Equatable, Sendable
     public var spacing: Spacing
     /// Scale relief above the lowest sampled elevation. 100 preserves sampled heights.
     public var heightPercent: Int
-    /// Packed 0xRRGGBB. Omit both color and texture for the elevation ramp.
+    /// Packed 0xRRGGBB. Omit all appearance settings for the elevation ramp.
     public var solidSRGB: UInt32?
     public var texture: Texture?
+    /// Joined rows and columns. Width is measured in plan and thickness vertically.
+    public var wireframe: EarthUSDZWireframeSettings?
 
-    public init(spacing: Spacing = .eight, heightPercent: Int = 100, solidSRGB: UInt32? = nil, texture: Texture? = nil)
+    public init(spacing: Spacing = .eight, heightPercent: Int = 100, solidSRGB: UInt32? = nil, texture: Texture? = nil, wireframe: EarthUSDZWireframeSettings? = nil)
     {
         self.spacing = spacing
         self.heightPercent = heightPercent
         self.solidSRGB = solidSRGB
         self.texture = texture
+        self.wireframe = wireframe
     }
 
     public func validate() throws
     {
+        if let wireframe
+        {
+            guard solidSRGB == nil, texture == nil else { throw EarthUSDZExportError.invalidOptions }
+            try wireframe.validate()
+        }
         if let texture
         {
             guard solidSRGB == nil, Texture.sizes.contains(texture.longEdge) else { throw EarthUSDZExportError.invalidOptions }
@@ -52,8 +60,11 @@ public struct EarthHeightfieldSettings: Codable, Equatable, Sendable
         guard (0 ... 150).contains(heightPercent), (solidSRGB ?? 0) <= 0xFFFFFF else { throw EarthUSDZExportError.invalidOptions }
     }
 
+    var formatVersion: Int { wireframe != nil ? 10 : texture == nil ? 8 : 9 }
+
     public var options: EarthExportOptions
     {
-        EarthExportOptions(includeVertexColors: false, includeTextureCoordinates: solidSRGB == nil, includeTextures: solidSRGB == nil)
+        let mapped = solidSRGB == nil && wireframe == nil
+        return EarthExportOptions(includeVertexColors: false, includeTextureCoordinates: mapped, includeTextures: mapped)
     }
 }
