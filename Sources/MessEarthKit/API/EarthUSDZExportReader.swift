@@ -63,15 +63,15 @@ public actor EarthUSDZExportReader
                 if metadata.optimization?.heightfield != nil
                 {
                     let name: String
-                    if metadata.heightfieldTerraceLayerCount != nil { name = EarthHeightfieldTerraces.name(layer: model - 1) }
-                    else if metadata.heightfieldContourSegmentCount != nil { name = EarthHeightfieldContours.name(layer: model - 1) }
-                    else if metadata.heightfieldWireNodeCount != nil { name = EarthHeightfieldWireframe.name(layer: model - 1) }
+                    if metadata.heightfieldTerraceLayerCount != nil { name = EarthGeneratedFormat.terraceName(layer: model - 1) }
+                    else if metadata.heightfieldContourSegmentCount != nil { name = EarthGeneratedFormat.contourName(layer: model - 1) }
+                    else if metadata.heightfieldWireNodeCount != nil { name = EarthGeneratedFormat.gridName(layer: model - 1) }
                     else { name = "Heightfield" }
                     guard meshNodes.count == 1, parsed.nodes["/Model/Geom/Mesh0"]?.displayName == name else { throw EarthUSDZArchiveReader.invalid() }
                 }
                 if metadata.pointCount != nil
                 {
-                    guard meshNodes.count == 1, parsed.nodes["/Model/Geom/Mesh0"]?.displayName == EarthPointSurface.name(layer: model - 1)
+                    guard meshNodes.count == 1, parsed.nodes["/Model/Geom/Mesh0"]?.displayName == EarthGeneratedFormat.pointName(layer: model - 1)
                     else { throw EarthUSDZArchiveReader.invalid() }
                 }
                 if metadata.voxelCount != nil
@@ -182,11 +182,11 @@ public actor EarthUSDZExportReader
                 guard type == "public.png" || type == "public.jpeg" else { throw EarthUSDZArchiveReader.invalid() }
                 if metadata.pointCount != nil
                 {
-                    guard type == "public.png", width == EarthPointSurface.side, height == EarthPointSurface.side else { throw EarthUSDZArchiveReader.invalid() }
+                    guard type == "public.png", width == EarthGeneratedFormat.paletteSide, height == EarthGeneratedFormat.paletteSide else { throw EarthUSDZArchiveReader.invalid() }
                 }
                 if metadata.optimization?.heightfield?.contours?.surfaceColors != nil
                 {
-                    guard type == "public.png", width == EarthHeightfieldContours.width, height == EarthHeightfieldContours.rows else { throw EarthUSDZArchiveReader.invalid() }
+                    guard type == "public.png", width == EarthGeneratedFormat.contourWidth, height == EarthGeneratedFormat.paletteSide else { throw EarthUSDZArchiveReader.invalid() }
                 }
                 if let field = metadata.optimization?.heightfield, let texture = field.texture, let request = metadata.captureIdentity?.request
                 {
@@ -248,31 +248,31 @@ public actor EarthUSDZExportReader
                         let validQuads = triangles.isMultiple(of: 2) && (metadata.compactGeometry ? mesh.vertexCount <= quadVertices : mesh.vertexCount == quadVertices)
                         if metadata.heightfieldTerraceLayerCount != nil
                         {
-                            guard mesh.vertexCount <= EarthHeightfieldTerraces.maximumLayerVertices,
+                            guard mesh.vertexCount <= EarthGeneratedFormat.terraceVertices,
                                   mesh.vertexCount <= submesh.indexCount, metadata.compactGeometry || triangles <= mesh.vertexCount,
-                                  triangles <= EarthHeightfieldTerraces.maximumLayerVertices
+                                  triangles <= EarthGeneratedFormat.terraceVertices
                             else { throw EarthUSDZArchiveReader.invalid() }
                         }
                         if let segments = metadata.heightfieldContourSegmentCount
                         {
-                            let count = min(EarthHeightfieldContours.batch, segments - (model - 1) * EarthHeightfieldContours.batch)
+                            let count = min(EarthGeneratedFormat.batch, segments - (model - 1) * EarthGeneratedFormat.batch)
                             guard validQuads, (count * 4 ... count * 6).contains(triangles / 2) else { throw EarthUSDZArchiveReader.invalid() }
                         }
                         if let nodes = metadata.heightfieldWireNodeCount
                         {
-                            let count = min(EarthHeightfieldWireframe.batch, nodes - (model - 1) * EarthHeightfieldWireframe.batch)
+                            let count = min(EarthGeneratedFormat.batch, nodes - (model - 1) * EarthGeneratedFormat.batch)
                             guard mesh.vertexCount.isMultiple(of: 4), (count * 4 ... count * 12).contains(mesh.vertexCount / 4),
                                   submesh.indexCount == mesh.vertexCount / 4 * 6 else { throw EarthUSDZArchiveReader.invalid() }
                         }
                         if let total = metadata.pointCount, let cloud = metadata.optimization?.pointCloud
                         {
-                            let count = min(EarthPointSurface.batch, total - (model - 1) * EarthPointSurface.batch)
+                            let count = min(EarthGeneratedFormat.batch, total - (model - 1) * EarthGeneratedFormat.batch)
                             guard mesh.vertexCount == count * cloud.shape.vertices, submesh.indexCount == count * cloud.shape.triangles * 3
                             else { throw EarthUSDZArchiveReader.invalid() }
                         }
                         if let voxelCount = metadata.voxelCount
                         {
-                            let count = min(EarthVoxelSurface.batch, voxelCount - (model - 1) * EarthVoxelSurface.batch)
+                            let count = min(EarthGeneratedFormat.batch, voxelCount - (model - 1) * EarthGeneratedFormat.batch)
                             guard validQuads, (count ... count * 6).contains(triangles / 2) else { throw EarthUSDZArchiveReader.invalid() }
                         }
                         if metadata.buildingBoxCount != nil

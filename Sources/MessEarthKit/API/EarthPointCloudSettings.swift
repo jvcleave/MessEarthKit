@@ -12,7 +12,8 @@ public struct EarthPointCloudSettings: Codable, Equatable, Sendable
     {
         case diamond, round, cube
 
-        var vertices: Int
+        // Fixed topology in the version 14 point-cloud format.
+        public var vertices: Int
         {
             switch self
             {
@@ -22,7 +23,7 @@ public struct EarthPointCloudSettings: Codable, Equatable, Sendable
             }
         }
 
-        var triangles: Int
+        public var triangles: Int
         {
             switch self
             {

@@ -7,6 +7,7 @@ public enum EarthAssetExportError: Error, Equatable, Sendable
     case unsupportedMaterial(modelID: Int, meshID: Int)
     case invalidOverview
     case invalidSpatialProfile
+    case missingGeometryGenerator
     case capacityExceeded
     case invalidDelivery
     case invalidMaximumJobs
@@ -27,7 +28,12 @@ public actor EarthAssetExporter
 
     private var isWorking = false
 
-    public init() {}
+    private let geometry: (any EarthGeometryGenerator)?
+
+    public init(geometry: (any EarthGeometryGenerator)? = nil)
+    {
+        self.geometry = geometry
+    }
 
     public func preflight(
         collection: EarthPreparedCollection,
@@ -165,12 +171,13 @@ public actor EarthAssetExporter
     ) async throws -> URL
     {
         guard !isWorking else { throw EarthCaptureError.alreadyCapturing }
+        guard let geometry else { throw EarthAssetExportError.missingGeometryGenerator }
         guard request.center == collection.geographicOrigin else { throw EarthPreparationError.invalidCollection }
         let size = Double(settings.size.rawValue)
         guard request.widthMeters >= size, request.depthMeters >= size else { throw EarthAssetExportError.invalidSpatialProfile }
         isWorking = true
         defer { isWorking = false }
-        let voxels = EarthVoxelCity(request: request, settings: settings)
+        let voxels = EarthVoxelCity(request: request, settings: settings, geometry: geometry)
         let city = EarthAssetCity(collection: collection, maximumJobs: 1, voxels: voxels)
         do
         {

@@ -13,7 +13,7 @@ public struct EarthHeightfieldSettings: Codable, Equatable, Sendable
     {
         case light, medium, strong
 
-        var passes: Int
+        public var passes: Int
         {
             switch self
             {
@@ -37,7 +37,7 @@ public struct EarthHeightfieldSettings: Codable, Equatable, Sendable
             self.extendNearest = extendNearest
         }
 
-        func dimensions(columns: Int, rows: Int) -> (width: Int, height: Int)
+        public func dimensions(columns: Int, rows: Int) -> (width: Int, height: Int)
         {
             let scale = Double(longEdge) / Double(max(columns, rows))
             return (max(1, Int((Double(columns) * scale).rounded())), max(1, Int((Double(rows) * scale).rounded())))
@@ -133,7 +133,7 @@ public struct EarthHeightfieldSettings: Codable, Equatable, Sendable
         return texture == nil ? 8 : 9
     }
 
-    var lines: EarthUSDZWireframeSettings? { contours?.line ?? wireframe }
+    public var lines: EarthUSDZWireframeSettings? { contours?.line ?? wireframe }
 
     public var options: EarthExportOptions
     {

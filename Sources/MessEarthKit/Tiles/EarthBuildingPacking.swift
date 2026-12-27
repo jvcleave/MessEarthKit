@@ -21,15 +21,15 @@ enum EarthBuildingPacking
         let width: Int
         let height: Int
 
-        init(index: Int, box: EarthBuildingBoxes.Box, mapped: Bool)
+        init(index: Int, buildings: any EarthGeneratedBuildings, mapped: Bool)
         {
-            let atlas = EarthBuildingAtlas(box)
+            let size = buildings.dimensions(index)
             id = index + 1
-            group = box.groupID ?? id
-            mesh = box.mesh(id: index, atlas: mapped ? atlas : nil)
+            group = buildings.groupID(index) ?? id
+            mesh = buildings.mesh(index, mapped: mapped)
             image = nil
-            width = atlas.width
-            height = atlas.height
+            width = size.width
+            height = size.height
         }
 
         init(_ mesh: EarthMesh, material: EarthMaterial, stepped: Bool) throws
@@ -68,10 +68,10 @@ enum EarthBuildingPacking
         let gutter: Int
         let tiles: [Tile]
 
-        func surface(id: Int, materialIndex: Int, bake: EarthBuildingBake?) throws -> (mesh: EarthMesh, material: EarthMaterial)
+        func surface(id: Int, materialIndex: Int, bake: (any EarthProjectionBake)?, fallback: EarthMaterial) throws -> (mesh: EarthMesh, material: EarthMaterial)
         {
             let (mesh, pixels) = try render(id: id, materialIndex: materialIndex, bake: bake)
-            guard let bake else { return (mesh, EarthBuildingBoxes.material) }
+            guard let bake else { return (mesh, fallback) }
             let png = try EarthTextureRaster.png(pixels: pixels, outputWidth: width, outputHeight: height)
             let image = EarthTexture(encodedImage: png, mimeType: "image/png", width: width, height: height, wrapS: .clampToEdge, wrapT: .clampToEdge, usesNearestMagnification: false, usesNearestMinification: false, mipmapFilter: .none)
             let source = bake.material
@@ -79,19 +79,19 @@ enum EarthBuildingPacking
             return (mesh, material)
         }
 
-        func render(id: Int, materialIndex: Int? = nil, bake: EarthBuildingBake? = nil) throws -> (mesh: EarthMesh, pixels: Data)
+        func render(id: Int, materialIndex: Int? = nil, bake: (any EarthProjectionBake)? = nil) throws -> (mesh: EarthMesh, pixels: Data)
         {
             var pixels = Data(repeating: 255, count: bake == nil && tiles.first?.box.image == nil ? 0 : width * height * 4)
             var vertices: [EarthVertex] = []
             var indices: [UInt32] = []
-            let size = SIMD2(Float(width), Float(height))
             for tile in tiles
             {
                 try Task.checkCancellation()
                 let mesh = tile.box.mesh
                 let offset = UInt32(vertices.count)
-                let dimensions = SIMD2(Float(tile.box.width), Float(tile.box.height))
                 let origin = SIMD2(Float(tile.x), Float(tile.y))
+                let dimensions = SIMD2(Float(tile.box.width), Float(tile.box.height))
+                let size = SIMD2(Float(width), Float(height))
                 for vertex in mesh.vertices
                 {
                     let uv = (origin + dimensions * vertex.textureCoordinate) / size

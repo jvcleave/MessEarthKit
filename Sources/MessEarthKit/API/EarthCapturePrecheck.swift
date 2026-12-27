@@ -10,8 +10,9 @@ public struct EarthCaptureGeometryEstimate: Sendable
     public let decodedTextureBytes: Int
     public let largestTextureDimension: Int
 
-    init(vertices: Int = 0, indices: Int = 0, textureBytes: Int = 0, textureDimension: Int = 0) throws
+    public init(vertices: Int = 0, indices: Int = 0, textureBytes: Int = 0, textureDimension: Int = 0) throws
     {
+        guard min(vertices, indices, textureBytes, textureDimension) >= 0 else { throw EarthImportError.limitExceeded("Negative geometry estimate.") }
         vertexCount = vertices
         indexCount = indices
         geometryBufferBytes = try Self.sum(Self.product(vertices, MemoryLayout<EarthVertex>.stride), Self.product(indices, MemoryLayout<UInt32>.stride))
@@ -19,7 +20,7 @@ public struct EarthCaptureGeometryEstimate: Sendable
         largestTextureDimension = textureDimension
     }
 
-    func adding(_ other: Self) throws -> Self
+    public func adding(_ other: Self) throws -> Self
     {
         try Self(vertices: Self.sum(vertexCount, other.vertexCount), indices: Self.sum(indexCount, other.indexCount), textureBytes: Self.sum(decodedTextureBytes, other.decodedTextureBytes), textureDimension: max(largestTextureDimension, other.largestTextureDimension))
     }

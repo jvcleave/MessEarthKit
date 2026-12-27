@@ -18,6 +18,26 @@ includes the decoder binaries, licenses, and recovery sources. MessEarthKit
 builds the meshoptimizer subset in this repository for offline simplification.
 See [native dependencies](../ThirdParty/README.md) for provenance and recovery.
 
+The SDK provides acquisition, preparation, standard and optimized mesh
+exports, city encoding, metadata and readers. These work with the default
+exporter initializers. Reading an existing export, including one with
+generated geometry, requires no generator.
+
+Creating point clouds, voxel grids, heightfields or buildings requires
+a caller-supplied [`EarthGeometryGenerator`](../Sources/MessEarthKit/API/EarthGeometryGenerator.swift).
+Examples below use `generator` for that implementation. Pass it to
+`EarthUSDZExporter(geometry:)` for generated USDZ or
+`EarthAssetExporter(geometry:)` for voxel cities. Without one, generated
+USDZ preflight reports a missing requirement and voxel city export throws
+`EarthAssetExportError.missingGeometryGenerator`.
+
+Each preflight streams prepared meshes into a fresh sampler. The generator
+returns an immutable plan with estimated costs. The writer creates a new
+renderer for each export, repeats source reads when projection needs them,
+and requests layers in order. The SDK checks budgets, packs textures and
+writes the archive. The generated styles below describe the conventions
+expected by the readers.
+
 | Task | API |
 | --- | --- |
 | Import a local tileset or GLB into CPU values | `EarthCaptureImporter` |
@@ -473,7 +493,7 @@ capture request. Only the destination extension changes between ordinary
 v4 and lossless Compact v1. The original city workflows are unchanged.
 
 ```swift
-let city = try await EarthAssetExporter().exportVoxelCity(
+let city = try await EarthAssetExporter(geometry: generator).exportVoxelCity(
     collection: prepared,
     request: archive.request,
     settings: EarthVoxelGridSettings(size: .four, appearance: .sampledColors),
@@ -485,16 +505,6 @@ Pass a new `.messearthcompact` or `.messearth` directory outside the source.
 The exporter checks the request center against the prepared geographic
 origin. The caller supplies the matching dimensions and rotation. To
 validate a saved archive against the preparation, use `matchesSource(_:)`.
-
-The offline probe accepts a saved source, matching complete preparation,
-native size in meters, appearance (`sampledColors` or `solid_RRGGBB`) and output.
-
-```sh
-scratch="$HOME/Library/Developer/Xcode/DerivedData/MessEarthKit/swiftpm"
-swift run --arch arm64 --scratch-path "$scratch" \
-  MessEarthKitIntegrationProbe --export-voxel-city \
-  "$source" "$prepared" 4 sampledColors "$output/Blocks.messearthcompact"
-```
 
 One worker samples the same opaque or masked surfaces as [Voxel Grid
 USDZ](#voxel-grid-usdz) into a sparse grid across all source parts.
@@ -684,7 +694,7 @@ The worker checks the original selection against the destination profile,
 then fits the boxes during preflight.
 
 ```swift
-let exporter = EarthUSDZExporter()
+let exporter = EarthUSDZExporter(geometry: generator)
 let channels = EarthExportOptions(
     includeVertexColors: false, includeTextureCoordinates: false,
     includeTextures: false
@@ -940,7 +950,7 @@ profile replaces the original surface with a lit mesh in local meters.
 
 ```swift
 let field = EarthHeightfieldSettings(spacing: .eight, heightPercent: 100)
-let exporter = EarthUSDZExporter()
+let exporter = EarthUSDZExporter(geometry: generator)
 let plan = try await exporter.preflight(
     collection: collection, destination: destination, options: field.options,
     optimization: .init(heightfield: field), identity: identity)
@@ -1124,27 +1134,8 @@ All store the source identity, credits and
 delivered counts. The zero optimization error field does
 not estimate sampling error. Older SDK readers may reject newer versions.
 
-To export and reopen an offline example, use the integration probe with a
-matching JSON-encoded `EarthCaptureIdentity`. Supply a new output path.
-
-```sh
-swift run --scratch-path "$HOME/Library/Developer/Xcode/DerivedData/MessEarthKit/swiftpm" \
-  MessEarthKitIntegrationProbe --export-heightfield \
-  prepared-folder identity.json 8 100 gradient field.usdz
-```
-
-Replace `gradient` with `texture-2048-extend` or `texture-2048-gray`
-for a projected image. Substitute any supported long edge for `2048`.
-Use `wire-75-EF8844` for a 75 cm orange grid or `contours-5-65-7EEBFF`
-for 65 cm cyan contours at 5 m intervals. Use `sampled-5-75-C6C6C6`
-for sampled contours with extension and a light gray fallback.
-With a gradient, RGB color or
-projected texture, append `--terraced 10` after the output path for
-10 m steps. Append `--smooth medium` to smooth any appearance. Both
-options may be combined on a filled surface.
-The probe uses the writer's delivered byte and geometry
-counts when reopening this file. Other clients should supply import
-limits appropriate to their available memory.
+When reopening a generated file, supply import limits appropriate to the
+available memory and the delivered geometry and texture counts.
 
 ### Voxel Grid USDZ
 
@@ -1155,7 +1146,7 @@ example. Existing `clay` values keep their original material.
 
 ```swift
 let grid = EarthVoxelGridSettings(size: .four, appearance: .sampledColors)
-let exporter = EarthUSDZExporter()
+let exporter = EarthUSDZExporter(geometry: generator)
 let plan = try await exporter.preflight(
     collection: collection, destination: destination, options: grid.options,
     optimization: .init(voxelGrid: grid), identity: identity)
@@ -1187,17 +1178,18 @@ selection if preflight fails.
 
 ### Compare building deliveries offline
 
-The experimental integration probe accepts an existing, complete SDK
-version 2 USDZ of Building Boxes or Stepped Buildings baked with Light Gray or
-Extend Nearest Pixel. Give it a new folder in an existing writable
-directory. Keep the input unchanged during the run.
+Use `EarthBuildingDelivery` with an existing, complete SDK version 2
+USDZ of Building Boxes or Stepped Buildings baked with Light Gray or
+Extend Nearest Pixel. Supply a new folder in an existing writable
+directory and keep the input unchanged during the operation.
 
-```sh
-swift run --arch arm64 --scratch-path "$HOME/Library/Developer/Xcode/DerivedData/MessEarthKit/swiftpm" \
-  MessEarthKitIntegrationProbe --building-delivery Buildings.usdz Comparison
+```swift
+let batches = try await EarthBuildingDelivery().write(
+    source: buildingsURL, destination: comparisonFolder
+)
 ```
 
-The probe publishes these files together after validation.
+For a folder named `Comparison`, the writer publishes these files together after validation.
 
 - `Comparison.usdz` has one mesh per spatial region. Its shared atlases
   are cropped to their used extent within 2,048 px. Each tile contains
@@ -1222,32 +1214,21 @@ The probe publishes these files together after validation.
 This experiment admits up to 512 MiB of source data and 1 GiB of decoded
 input textures. Padding can increase memory use. A whole building must
 fit one region. Each region must fit one USDZ atlas, up to 48 city sheets
-and the city page byte limits. The probe uses temporary files and hard
+and the city page byte limits. The writer uses temporary files and hard
 links in the destination parent. It fails if the output already exists,
 a stack cannot fit, or the input uses cutouts or another unsupported profile.
 
-#### Optional ground for the comparison probe
+#### Optional ground for the comparison
 
-Omit ground flags to keep the buildings alone. The following examples
-write separate output folders using the same source box export. Run
-them with the integration probe built above.
+To include a ground plane, create `EarthBuildingDelivery(geometry: generator)`
+and pass one of these `ground` arguments to `write`. The default is `.none`.
 
-```sh
-scratch="$HOME/Library/Developer/Xcode/DerivedData/MessEarthKit/swiftpm"
-swift run --arch arm64 --scratch-path "$scratch" MessEarthKitIntegrationProbe \
-  --building-delivery Buildings.usdz Charcoal --ground-solid 303742
-swift run --arch arm64 --scratch-path "$scratch" MessEarthKitIntegrationProbe \
-  --building-delivery Buildings.usdz Streets --ground-textured Prepared 4096 extend
-```
-
-- `--ground-solid RRGGBB` accepts a six-digit sRGB hex color. Only the
-  building USDZ is required.
-- `--ground-textured prepared-folder long-edge gray|extend` reads the
-  matching complete prepared collection offline, one model at a time.
-  The long edge accepts 256 through 4,096 pixels and preserves the
-  selection aspect ratio up to rounding. Use `gray` for light gray gaps
-  or `extend` to copy the nearest observed pixel into each gap. A
-  mismatched source or an entirely unobserved plane fails the export.
+- `.solid(sRGB: 0x303742)` uses a packed 24-bit color.
+- `.textured(prepared: folder, longEdge: 4096, extendNearest: true)`
+  reads the matching complete preparation offline, one model at a time.
+  The long edge accepts 256 through 4,096 pixels. Set `extendNearest` to
+  false for light gray gaps. A mismatched source or an entirely unobserved
+  plane fails the export.
 
 Both modes place an opaque, unlit surface at the estimated street
 elevation across the original rotated selection. The sampled version

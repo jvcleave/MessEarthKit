@@ -4,9 +4,14 @@ import MessUSDZArchiveKit
 
 /// Offline comparison for the integration probe. No capture, refit or
 /// replacement of a user's existing delivery is involved.
-package actor EarthBuildingDelivery
+public actor EarthBuildingDelivery
 {
-    package init() {}
+    private let geometry: (any EarthGeometryGenerator)?
+
+    public init(geometry: (any EarthGeometryGenerator)? = nil)
+    {
+        self.geometry = geometry
+    }
 
     private struct Index: Encodable
     {
@@ -40,7 +45,7 @@ package actor EarthBuildingDelivery
         let regions: [Region]
     }
 
-    package func write(source: URL, destination: URL, ground option: EarthBuildingGround = .none) async throws -> Int
+    public func write(source: URL, destination: URL, ground option: EarthBuildingGround = .none) async throws -> Int
     {
         let manager = FileManager.default
         guard destination.isFileURL, !manager.fileExists(atPath: destination.path)
@@ -59,7 +64,7 @@ package actor EarthBuildingDelivery
         let staging = destination.deletingLastPathComponent().appendingPathComponent(".buildings-\(UUID().uuidString).partial", isDirectory: true)
         try manager.createDirectory(at: staging, withIntermediateDirectories: false)
         defer { try? manager.removeItem(at: staging) }
-        let ground = try await EarthBuildingGroundPlane.make(option, metadata: metadata, buildingRegions: regions.count, staging: staging)
+        let ground = try await EarthBuildingGroundPlane.make(option, generator: geometry, metadata: metadata, buildingRegions: regions.count, staging: staging)
         let index = Index(
             version: ground == nil ? 1 : 2,
             ground: ground?.record,

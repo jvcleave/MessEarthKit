@@ -19,7 +19,7 @@ public struct EarthUSDZWireframeSettings: Codable, Equatable, Sendable
         guard Self.widths.contains(widthCentimeters), sRGB <= 0xFFFFFF else { throw EarthUSDZExportError.invalidOptions }
     }
 
-    var material: EarthMaterial
+    public var material: EarthMaterial
     {
         EarthMaterial(name: "Wireframe", baseColor: EarthUSDZBuildingSettings.linearColor(sRGB), baseColorTexture: nil, metallic: 0, roughness: 0.45, isUnlit: false, isDoubleSided: false, alphaMode: .opaque, alphaCutoff: 0.5)
     }

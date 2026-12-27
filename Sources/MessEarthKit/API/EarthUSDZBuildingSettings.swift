@@ -42,7 +42,7 @@ public struct EarthUSDZBuildingSettings: Codable, Equatable, Sendable
         profile?.usesBuildingBoxes == true && (wireframe == nil || profile == .buildingBoxes || profile == .steppedBuildings)
     }
 
-    static func linearColor(_ rgb: UInt32) -> SIMD4<Float>
+    public static func linearColor(_ rgb: UInt32) -> SIMD4<Float>
     {
         func linear(_ byte: UInt32) -> Float
         {

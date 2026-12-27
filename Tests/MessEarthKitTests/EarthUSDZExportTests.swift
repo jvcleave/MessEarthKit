@@ -48,6 +48,27 @@ func nativeUSDZTestOptions(_ requested: EarthExportOptions) -> EarthExportOption
     #expect(geometry.starts(with: "PXR-USDC".utf8))
 }
 
+@Test func generatedExportsRequireGeometryWithoutWritingASubstitute() async throws
+{
+    let parent = try preparationParent()
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let raw = try preparationArchive(parent: parent, count: 1)
+    let profile = try EarthPreparationProfile()
+    let collection = try await EarthModelPreparer().prepare(archive: raw, directoryURL: parent.appendingPathComponent("prepared"), profile: profile)
+    let identity = try EarthCaptureIdentity(locationName: "Fixture", request: raw.request, detailName: "standard")
+    let cloud = EarthPointCloudSettings()
+    await #expect(throws: EarthUSDZExportError.requirements(["Point Cloud requires a geometry generator."]))
+    {
+        try await EarthUSDZExporter().preflight(collection: collection, destination: profile, options: cloud.options, optimization: .init(pointCloud: cloud), identity: identity)
+    }
+    let city = parent.appendingPathComponent("Blocks.messearth")
+    await #expect(throws: EarthAssetExportError.missingGeometryGenerator)
+    {
+        try await EarthAssetExporter().exportVoxelCity(collection: collection, request: raw.request, settings: .init(size: .four, appearance: .sampledColors), directoryURL: city)
+    }
+    #expect(!FileManager.default.fileExists(atPath: city.path))
+}
+
 @Test func usdzStoresBinaryGeometryIdentityAndPublishesWithoutChangingSources() async throws
 {
     let parent = try preparationParent()

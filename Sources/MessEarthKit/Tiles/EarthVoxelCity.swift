@@ -8,6 +8,7 @@ struct EarthVoxelCity
 {
     let request: EarthDownloadRequest
     let settings: EarthVoxelGridSettings
+    let geometry: any EarthGeometryGenerator
 
     func write(
         collection: EarthPreparedCollection,
@@ -16,7 +17,7 @@ struct EarthVoxelCity
         progress: @Sendable (EarthAssetExporter.Progress) -> Void
     ) async throws -> (EarthCityLayout, [EarthAssetCity.Source])
     {
-        let grid = try EarthVoxelGrid(request: request, settings: settings)
+        let grid = try geometry.voxelGrid(request: request, settings: settings)
         var sources: [EarthAssetCity.Source] = []
         var credits = Set<String>()
         while sources.count < collection.modelCount
@@ -50,15 +51,14 @@ struct EarthVoxelCity
         return (layout, sources)
     }
 
-    func layout(grid: EarthVoxelGrid, source: String, credits: [String], files: EarthAcquisitionFiles, maximumRegions: Int) throws -> EarthCityLayout
+    func layout(grid: any EarthCityVoxelGrid, source: String, credits: [String], files: EarthAcquisitionFiles, maximumRegions: Int) throws -> EarthCityLayout
     {
-        typealias Key = EarthVoxelGrid.Key
+        typealias Key = SIMD3<Int32>
         // At worst 32^3 cells with six 168-byte quads each fit a 64 MiB page.
         // Arithmetic right shift also floors negative elevations.
         var groups: [Key: [Key]] = [:]
-        for (offset, key) in grid.accumulated.keys.enumerated()
-        {
-            if offset.isMultiple(of: 4096) { try Task.checkCancellation() }
+        try grid.forEachCell
+        { key in
             groups[key &>> 5, default: []].append(key)
             guard groups.count <= maximumRegions else { throw EarthAssetExportError.capacityExceeded }
         }
@@ -74,7 +74,7 @@ struct EarthVoxelCity
             {
                 guard var cells = groups.removeValue(forKey: key) else { throw EarthAssetExportError.invalidDelivery }
                 cells.sort(by: order)
-                let region = EarthVoxelRegion(grid: grid, cells: cells, settings: settings)
+                let region = try EarthVoxelRegion(grid: grid, cells: cells, settings: settings)
                 let id = entries.count + 1
                 let native = try region.page(id: id, stride: 1)
                 let medium = try region.page(id: id, stride: 2)

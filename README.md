@@ -5,8 +5,9 @@ models on macOS. Load a local tileset or GLB, acquire Google Photorealistic
 3D Tiles into a resumable archive, prepare large models in parts and export
 GLB, USDZ, offline `.messearth` packages or lossless
 [Compact v1 cities](docs/TECHNICAL_REFERENCE.md#experimental-compact-v1-export).
-Both city formats support [Voxel Grid](docs/TECHNICAL_REFERENCE.md#voxel-grid-cities)
-with sampled colors or a solid color and four spatial detail levels.
+A caller-supplied [geometry generator](docs/TECHNICAL_REFERENCE.md#package-use)
+enables building, heightfield, point cloud and voxel exports. The SDK can
+open existing generated USDZ files on its own.
 
 The library returns geometry, materials, images and placement data. Your
 application manages file authorization, rendering and the lifetime of each

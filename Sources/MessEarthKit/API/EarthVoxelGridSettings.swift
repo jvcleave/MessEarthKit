@@ -40,7 +40,7 @@ public struct EarthVoxelGridSettings: Codable, Equatable, Sendable
             }
         }
 
-        var baseColor: SIMD4<Float>
+        public var baseColor: SIMD4<Float>
         {
             switch self
             {

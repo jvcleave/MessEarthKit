@@ -8,6 +8,14 @@ public struct EarthVertex: Sendable
     /// glTF coordinates: (0, 0) addresses the top-left of the image.
     public let textureCoordinate: SIMD2<Float>
     public let color: SIMD4<Float>
+
+    public init(position: SIMD3<Float>, normal: SIMD3<Float>, textureCoordinate: SIMD2<Float>, color: SIMD4<Float>)
+    {
+        self.position = position
+        self.normal = normal
+        self.textureCoordinate = textureCoordinate
+        self.color = color
+    }
 }
 
 public struct EarthMesh: Sendable, Identifiable
@@ -17,6 +25,15 @@ public struct EarthMesh: Sendable, Identifiable
     public let vertices: [EarthVertex]
     public let triangleIndices: [UInt32]
     public let materialIndex: Int
+
+    public init(id: Int, name: String, vertices: [EarthVertex], triangleIndices: [UInt32], materialIndex: Int)
+    {
+        self.id = id
+        self.name = name
+        self.vertices = vertices
+        self.triangleIndices = triangleIndices
+        self.materialIndex = materialIndex
+    }
 }
 
 public enum EarthTextureWrap: Sendable
@@ -40,6 +57,29 @@ public struct EarthTexture: Sendable
     public let usesNearestMagnification: Bool
     public let usesNearestMinification: Bool
     public let mipmapFilter: EarthMipmapFilter
+
+    public init(encodedImage: Data, mimeType: String, width: Int, height: Int, wrapS: EarthTextureWrap, wrapT: EarthTextureWrap, usesNearestMagnification: Bool, usesNearestMinification: Bool, mipmapFilter: EarthMipmapFilter)
+    {
+        self.encodedImage = encodedImage
+        self.mimeType = mimeType
+        self.width = width
+        self.height = height
+        self.wrapS = wrapS
+        self.wrapT = wrapT
+        self.usesNearestMagnification = usesNearestMagnification
+        self.usesNearestMinification = usesNearestMinification
+        self.mipmapFilter = mipmapFilter
+    }
+
+    /// Encodes top-left, straight-alpha RGBA8 pixels on the calling worker.
+    public static func encodePNG(pixels: Data, outputWidth: Int, outputHeight: Int) throws -> Data
+    {
+        guard outputWidth > 0, outputHeight > 0,
+              outputWidth <= EarthTextureRaster.maximumDimension, outputHeight <= EarthTextureRaster.maximumDimension,
+              pixels.count == outputWidth * outputHeight * 4, pixels.count <= EarthTextureRaster.maximumBytes
+        else { throw EarthPreparationError.texturePixelFormatUnsupported }
+        return try EarthTextureRaster.png(pixels: pixels, outputWidth: outputWidth, outputHeight: outputHeight)
+    }
 
     /// Decodes top-left, straight-alpha RGBA8 samples without color conversion,
     /// resizing or alpha premultiplication. Call on a worker; unsupported pixel
@@ -70,6 +110,19 @@ public struct EarthMaterial: Sendable
     public let isDoubleSided: Bool
     public let alphaMode: EarthAlphaMode
     public let alphaCutoff: Float
+
+    public init(name: String, baseColor: SIMD4<Float>, baseColorTexture: EarthTexture?, metallic: Float, roughness: Float, isUnlit: Bool, isDoubleSided: Bool, alphaMode: EarthAlphaMode, alphaCutoff: Float)
+    {
+        self.name = name
+        self.baseColor = baseColor
+        self.baseColorTexture = baseColorTexture
+        self.metallic = metallic
+        self.roughness = roughness
+        self.isUnlit = isUnlit
+        self.isDoubleSided = isDoubleSided
+        self.alphaMode = alphaMode
+        self.alphaCutoff = alphaCutoff
+    }
 }
 
 public struct EarthBounds: Sendable

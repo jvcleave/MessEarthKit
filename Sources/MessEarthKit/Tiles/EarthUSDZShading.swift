@@ -47,7 +47,7 @@ enum EarthUSDZShading
         fileURL: URL,
         staging: URL,
         textures: inout [String: URL],
-        buildingBake: EarthBuildingBake? = nil
+        buildingBake: (any EarthProjectionBake)? = nil
     ) throws
     {
         let shared = optimization?.usesBuildingGeometry == true && buildingBake == nil

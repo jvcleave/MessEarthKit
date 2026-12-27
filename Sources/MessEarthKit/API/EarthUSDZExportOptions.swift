@@ -52,11 +52,11 @@ public struct EarthUSDZOptimizationProfile: Codable, Equatable, Sendable
         }
     }
 
-    enum BuildingCoverage
+    public enum BuildingCoverage: Sendable
     {
         case neutral, extendNearest, transparent, fillSmallHoles
 
-        var usesMask: Bool { self == .transparent || self == .fillSmallHoles }
+        public var usesMask: Bool { self == .transparent || self == .fillSmallHoles }
     }
 
     var buildingCoverage: BuildingCoverage?

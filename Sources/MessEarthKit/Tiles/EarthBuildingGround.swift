@@ -1,7 +1,6 @@
 import Foundation
-import simd
 
-package enum EarthBuildingGround: Sendable
+public enum EarthBuildingGround: Sendable
 {
     case none
     case solid(sRGB: UInt32)
@@ -29,36 +28,13 @@ struct EarthBuildingGroundPlane: Sendable
         let material: EarthMaterial
     }
 
-    let face: EarthBuildingAtlas.Face
+    let face: any EarthGroundProjection
     let image: EarthTexture?
     let record: Record
 
-    static func projection(request: EarthDownloadRequest, elevation: Float, side: Int) throws -> EarthBuildingAtlas.Face
-    {
-        let width = request.widthMeters, depth = request.depthMeters
-        guard (1 ... 4096).contains(side), elevation.isFinite,
-              width.isFinite, depth.isFinite, min(width, depth) >= 0.5, request.rotationDegrees.isFinite
-        else { throw EarthImportError.invalidContent("Invalid ground dimensions, elevation or texture size.") }
-        let scale = Double(side) / max(width, depth)
-        let angle = request.rotationDegrees * .pi / 180
-        let right = SIMD3(Float(cos(angle)), 0, Float(sin(angle)))
-        let up = SIMD3<Float>(0, 1, 0)
-        return EarthBuildingAtlas.Face(
-            center: SIMD3(0, elevation, 0),
-            normal: up,
-            right: right,
-            down: simd_cross(right, up),
-            meters: SIMD2(Float(width), Float(depth)),
-            x: 0,
-            y: 0,
-            width: max(1, Int((width * scale).rounded())),
-            height: max(1, Int((depth * scale).rounded())),
-            reach: 8
-        )
-    }
-
     static func make(
         _ option: EarthBuildingGround,
+        generator: (any EarthGeometryGenerator)?,
         metadata: EarthUSDZExportMetadata,
         buildingRegions: Int,
         staging: URL
@@ -69,24 +45,26 @@ struct EarthBuildingGroundPlane: Sendable
         let style: String
         let rgb: UInt32?
         let observed: Int?
-        let face: EarthBuildingAtlas.Face
+        let face: any EarthGroundProjection
         let image: EarthTexture?
         switch option
         {
             case .none: return nil
             case let .solid(value):
                 guard value <= 0xFFFFFF else { throw EarthImportError.invalidContent("Expected a six-digit sRGB value.") }
+                guard let generator else { throw EarthUSDZExportError.invalidOptions }
                 style = "solid"
                 rgb = value
-                face = try projection(request: request, elevation: elevation, side: 1)
+                face = try generator.ground(request: request, elevation: elevation, longEdge: 1)
                 observed = nil
                 image = nil
             case let .textured(prepared, side, extend):
                 guard (256 ... 4096).contains(side) else { throw EarthImportError.invalidContent("Choose a ground texture long edge between 256 and 4096 pixels.") }
+                guard let generator else { throw EarthUSDZExportError.invalidOptions }
                 style = extend ? "extendNearest" : "lightGray"
                 rgb = nil
-                face = try projection(request: request, elevation: elevation, side: side)
-                let bake = EarthBuildingBake(layouts: [.init(ground: face)], staging: staging, coverage: extend ? .extendNearest : .neutral)
+                face = try generator.ground(request: request, elevation: elevation, longEdge: side)
+                let bake = face.bake(staging: staging, extendNearest: extend)
                 let source = try await EarthPreparedCollection.open(directoryURL: prepared)
                 guard source.state == .ready, source.coversEntireSource, source.sourceIdentifier == metadata.sourceIdentifier,
                       source.geographicOrigin == metadata.geographicOrigin, source.profile == metadata.sourceProfile,
@@ -143,7 +121,7 @@ struct EarthBuildingGroundPlane: Sendable
 
     func usdzSurface() -> Surface
     {
-        surface(id: record.usdzMeshOrdinal + 1, low: .zero, high: SIMD2(repeating: 1), texture: image, border: 0)
+        Self.surface(face: face, rgb: record.sRGB, texture: image, id: record.usdzMeshOrdinal + 1)
     }
 
     /// Keep filtering continuous by borrowing texels from neighboring tiles.
@@ -153,12 +131,11 @@ struct EarthBuildingGroundPlane: Sendable
         let columns = Self.tiles(face.width), rows = Self.tiles(face.height)
         if columns * rows == 1
         {
-            try emit(record.cityRegionIDs[0], surface(id: 1, low: .zero, high: SIMD2(repeating: 1), texture: image, border: 0))
+            try emit(record.cityRegionIDs[0], Self.surface(face: face, rgb: record.sRGB, texture: image))
             return
         }
         guard let image else { throw EarthPreparationError.invalidCollection }
         let raster = try EarthTextureRaster(texture: image)
-        let dimensions = SIMD2(Float(image.width), Float(image.height))
         let border = 16
         for row in 0 ..< rows
         {
@@ -170,20 +147,15 @@ struct EarthBuildingGroundPlane: Sendable
                     let x = column * image.width / columns, y = row * image.height / rows
                     let right = (column + 1) * image.width / columns, bottom = (row + 1) * image.height / rows
                     let tile = try raster.crop(x: x, y: y, width: right - x, height: bottom - y, gutter: border, source: image)
-                    let low = SIMD2(Float(x), Float(y)) / dimensions
-                    let high = SIMD2(Float(right), Float(bottom)) / dimensions
-                    try emit(record.cityRegionIDs[row * columns + column], surface(id: 1, low: low, high: high, texture: tile, border: border))
+                    let region = SIMD4(x, y, right - x, bottom - y)
+                    let surface = Self.surface(face: face, rgb: record.sRGB, texture: tile, region: region, border: border)
+                    try emit(record.cityRegionIDs[row * columns + column], surface)
                 }
             }
         }
     }
 
-    private func surface(id: Int, low: SIMD2<Float>, high: SIMD2<Float>, texture: EarthTexture?, border: Int) -> Surface
-    {
-        Self.surface(face: face, rgb: record.sRGB, texture: texture, id: id, low: low, high: high, border: border)
-    }
-
-    static func surface(face: EarthBuildingAtlas.Face, rgb: UInt32?, texture: EarthTexture?, lit: Bool = false, id: Int = 1, low: SIMD2<Float> = .zero, high: SIMD2<Float> = SIMD2(repeating: 1), border: Int = 0) -> Surface
+    static func surface(face: any EarthGroundProjection, rgb: UInt32?, texture: EarthTexture?, lit: Bool = false, id: Int = 1, region: SIMD4<Int>? = nil, border: Int = 0) -> Surface
     {
         let material = EarthMaterial(
             name: "Ground",
@@ -196,16 +168,7 @@ struct EarthBuildingGroundPlane: Sendable
             alphaMode: .opaque,
             alphaCutoff: 0.5
         )
-        let inset = SIMD2(Float(border) / Float(texture?.width ?? 1), Float(border) / Float(texture?.height ?? 1))
-        let corners: [SIMD2<Float>] = [.zero, SIMD2(0, 1), SIMD2(1, 1), SIMD2(1, 0)]
-        let vertices = corners.map
-        { corner in
-            let plane = SIMD2(corner.x == 0 ? low.x : high.x, corner.y == 0 ? low.y : high.y)
-            let meters = (plane - 0.5) * face.meters
-            let point = face.center + face.right * meters.x + face.down * meters.y
-            return EarthVertex(position: point, normal: face.normal, textureCoordinate: inset + corner * (1 - 2 * inset), color: SIMD4(repeating: 1))
-        }
-        let mesh = EarthMesh(id: id, name: "Ground", vertices: vertices, triangleIndices: [0, 1, 2, 0, 2, 3], materialIndex: id - 1)
+        let mesh = face.mesh(id: id, crop: region, border: border)
         return Surface(mesh: mesh, material: material)
     }
 }
