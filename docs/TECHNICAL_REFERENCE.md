@@ -872,6 +872,34 @@ viewers can use the baked surfaces directly. Version 5 has no records.
 Older SDK readers may reject version 6. Allow for the increased geometry
 when setting import limits.
 
+### Point Cloud USDZ
+
+Request a complete prepared selection and supply its matching capture identity.
+
+```swift
+let cloud = EarthPointCloudSettings(spacing: .four, sizeCentimeters: 150, shape: .diamond)
+let plan = try await exporter.preflight(
+    collection: collection, destination: destination, options: cloud.options,
+    optimization: .init(pointCloud: cloud), identity: identity)
+```
+
+A sparse grid follows the rotated selection in meters. Clip the prepared
+triangles to cells, including partial boundary cells. For each occupied cell
+choose the visible clipped triangle centroid nearest its center, breaking
+ties by position and color. Sample the source tint and texture at that
+position. Masked samples below the alpha cutoff contribute nothing.
+Blended sources are unsupported. Sampling does not recover hidden surfaces.
+
+Spacing can be 1, 2, 4, 8 or 16 m. Marker width can be 5–800 cm.
+A diamond uses 8 triangles, a round icosahedron 20 and a cube 12.
+Markers can overlap and extend past the boundary. Each group of at most
+16,384 samples uses a single lit triangle mesh. The default material uses
+one sRGB texel per sample on a 128 × 128 PNG. Pass a packed 24-bit
+`solidSRGB` color to omit the palette and UVs. Version 14 metadata stores
+`optimization.pointCloud` and `pointCount`. The reader validates the
+layer topology counts, material, options and palette dimensions. Each
+marker is baked into the mesh. There is no native USD Points primitive.
+
 ### Heightfield USDZ
 
 Use a complete preparation and the matching capture identity. The explicit

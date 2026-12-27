@@ -1296,3 +1296,71 @@ func heightfieldWiresJoinOnceAndKeepCellCentersAndGapsOpen(width: Int) throws
     let filtered = EarthHeightfieldSettings(spacing: .four, contours: .init(intervalMeters: 10), smoothing: .strong)
     #expect(throws: EarthUSDZExportError.self) { try sampler.heightfield(filtered) }
 }
+
+@Test func pointCloudClipsRotatedWallsHonorsMasksAndKeepsCentersOnSurface() throws
+{
+    let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 5, depthMeters: 1, rotationDegrees: 90)
+    let vertices = [SIMD3<Float>(0.25, -2, -4), SIMD3(0.25, 2, -4), SIMD3(0.25, 2, 4), SIMD3(0.25, -2, 4)].map
+    {
+        EarthVertex(position: $0, normal: SIMD3(1, 0, 0), textureCoordinate: .zero, color: SIMD4(1, 0, 0, 1))
+    }
+    let wall = EarthMesh(id: 0, name: "Wall", vertices: vertices, triangleIndices: [0, 1, 2, 0, 2, 3], materialIndex: 0)
+    let mask = EarthMaterial(name: "Cutout", baseColor: .zero, baseColorTexture: nil, metallic: 0, roughness: 1, isUnlit: false, isDoubleSided: false, alphaMode: .mask, alphaCutoff: 0.5)
+    for shape in EarthPointCloudSettings.Shape.allCases
+    {
+        let cloud = try EarthPointCloud(request: request, settings: .init(spacing: .two, sizeCentimeters: 50, shape: shape))
+        try cloud.consume(wall, material: mask)
+        #expect(throws: EarthUSDZExportError.self) { try cloud.finish() }
+        try cloud.consume(wall, material: EarthBuildingBoxes.material)
+        let original = try cloud.finish()
+        try cloud.consume(wall, material: EarthBuildingBoxes.material)
+        let result = try cloud.finish()
+        #expect(result.points.count == 6)
+        #expect(result.points.map(\.center) == original.points.map(\.center))
+        #expect(result.points.allSatisfy { abs($0.center.x - 0.25) < 0.0001 && abs($0.center.z) < 2.5 })
+        let (mesh, material) = try result.layer(0)
+        let pixels = try #require(try material.baseColorTexture?.decodedRGBA8())
+        #expect(pixels[0] > 150 && pixels[1] == 0 && pixels[2] == 0)
+        for i in stride(from: 0, to: mesh.triangleIndices.count, by: 3)
+        {
+            let p = mesh.triangleIndices[i ... i + 2].map { mesh.vertices[Int($0)] }
+            let n = simd_cross(p[1].position - p[0].position, p[2].position - p[0].position)
+            let center = result.points[i / 3 / shape.triangles].center
+            #expect(simd_dot(n, p[0].normal) > 0 && simd_dot(n, p[0].position - center) > 0)
+        }
+    }
+}
+
+@Test func pointCloudRoundTripsAndRejectsInconsistentCounts() async throws
+{
+    let parent = try preparationParent()
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 2048, depthMeters: 2048)
+    let transform = simd_double4x4(columns: (SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(1, 0, 0, 0), SIMD4(6378137, 0, 0, 1)))
+    let raw = try preparationArchive(parent: parent, count: 1, sourceOverride: roofGridGLB(count: 3), transformOverride: transform, requestOverride: request)
+    let profile = try EarthPreparationProfile()
+    let collection = try await EarthModelPreparer().prepare(archive: raw, directoryURL: parent.appendingPathComponent("prepared"), profile: profile)
+    let identity = try EarthCaptureIdentity(locationName: "Grid", request: raw.request, detailName: "Standard")
+    let exporter = EarthUSDZExporter()
+    var counts = Set<Int>()
+    for shape in EarthPointCloudSettings.Shape.allCases
+    {
+        let cloud = EarthPointCloudSettings(spacing: .four, sizeCentimeters: 50, shape: shape, solidSRGB: shape == .cube ? 0x0080FF : nil)
+        let plan = try await exporter.preflight(collection: collection, destination: profile, options: cloud.options, optimization: .init(pointCloud: cloud), identity: identity)
+        let file = parent.appendingPathComponent(shape.rawValue + ".usdz")
+        _ = try await exporter.export(plan: plan, fileURL: file)
+        let metadata = try #require(try await exporter.metadata(fileURL: file))
+        let count = try #require(metadata.pointCount)
+        #expect(metadata.optimization?.pointCloud == cloud && count == plan.pointCount && metadata.formatVersion == 14)
+        let reopened = try await EarthUSDZExportReader().read(fileURL: file)
+        #expect(reopened.identity == identity && reopened.triangleCount == count * shape.triangles)
+        #expect(reopened.materials.allSatisfy { !$0.isUnlit && ($0.baseColorTexture != nil) == (cloud.solidSRGB == nil) })
+        counts.insert(count)
+        var invalid = metadata
+        invalid.pointCount = Int.max
+        #expect(throws: EarthUSDZExportError.self) { try invalid.validate() }
+    }
+    #expect(counts.count == 1)
+    #expect(throws: EarthUSDZExportError.self) { try EarthPointCloudSettings(sizeCentimeters: 0).validate() }
+    #expect(throws: EarthUSDZExportError.self) { try EarthPointCloudSettings(solidSRGB: 0x01000000).validate() }
+}

@@ -91,9 +91,22 @@ public struct EarthUSDZOptimizationProfile: Codable, Equatable, Sendable
 
     public let voxelGrid: EarthVoxelGridSettings?
     public let heightfield: EarthHeightfieldSettings?
+    public let pointCloud: EarthPointCloudSettings?
+
+    public init(pointCloud: EarthPointCloudSettings)
+    {
+        self.pointCloud = pointCloud
+        heightfield = nil
+        voxelGrid = nil
+        geometry = nil
+        triangleFraction = 1
+        maximumErrorMeters = 0
+        maximumTextureDimension = nil
+    }
 
     public init(heightfield: EarthHeightfieldSettings)
     {
+        pointCloud = nil
         self.heightfield = heightfield
         voxelGrid = nil
         geometry = nil
@@ -104,6 +117,7 @@ public struct EarthUSDZOptimizationProfile: Codable, Equatable, Sendable
 
     public init(voxelGrid: EarthVoxelGridSettings)
     {
+        pointCloud = nil
         heightfield = nil
         self.voxelGrid = voxelGrid
         geometry = nil
@@ -119,6 +133,7 @@ public struct EarthUSDZOptimizationProfile: Codable, Equatable, Sendable
 
     private init(geometry: Geometry)
     {
+        pointCloud = nil
         heightfield = nil
         voxelGrid = nil
         self.geometry = geometry
@@ -133,6 +148,7 @@ public struct EarthUSDZOptimizationProfile: Codable, Equatable, Sendable
               maximumErrorMeters.isFinite, maximumErrorMeters >= 0,
               maximumTextureDimension == nil || (1 ... 16384).contains(maximumTextureDimension!)
         else { throw EarthUSDZExportError.invalidOptions }
+        pointCloud = nil
         heightfield = nil
         voxelGrid = nil
         geometry = nil
@@ -141,11 +157,17 @@ public struct EarthUSDZOptimizationProfile: Codable, Equatable, Sendable
         self.maximumTextureDimension = maximumTextureDimension
     }
 
-    private enum CodingKeys: String, CodingKey { case triangleFraction, maximumErrorMeters, maximumTextureDimension, geometry, voxelGrid, heightfield }
+    private enum CodingKeys: String, CodingKey { case triangleFraction, maximumErrorMeters, maximumTextureDimension, geometry, voxelGrid, heightfield, pointCloud }
 
     public func encode(to encoder: any Encoder) throws
     {
         var value = encoder.container(keyedBy: CodingKeys.self)
+        if let pointCloud
+        {
+            try pointCloud.validate()
+            try value.encode(pointCloud, forKey: .pointCloud)
+            return
+        }
         if let heightfield
         {
             try heightfield.validate()
@@ -170,6 +192,14 @@ public struct EarthUSDZOptimizationProfile: Codable, Equatable, Sendable
     public init(from decoder: any Decoder) throws
     {
         let value = try decoder.container(keyedBy: CodingKeys.self)
+        if value.contains(.pointCloud)
+        {
+            guard value.allKeys.count == 1 else { throw EarthUSDZExportError.invalidOptions }
+            let cloud = try value.decode(EarthPointCloudSettings.self, forKey: .pointCloud)
+            try cloud.validate()
+            self.init(pointCloud: cloud)
+            return
+        }
         if value.contains(.heightfield)
         {
             guard value.allKeys.count == 1 else { throw EarthUSDZExportError.invalidOptions }

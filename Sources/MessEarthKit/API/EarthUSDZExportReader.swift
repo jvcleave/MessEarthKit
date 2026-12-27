@@ -36,7 +36,7 @@ public actor EarthUSDZExportReader
                   metadata.vertexCount <= limits.maximumVertices, metadata.triangleCount <= limits.maximumVertices,
                   metadata.selectedModels.count <= limits.maximumNodes,
                   (metadata.buildingMeshCount ?? 0) <= limits.maximumNodes,
-                  metadata.optimization?.heightfield == nil || metadata.layerIDs.count <= limits.maximumNodes
+                  metadata.layerIDs.count <= limits.maximumNodes
             else { throw EarthImportError.limitExceeded("Exported USDZ geometry or nodes.") }
             // Exact root/reference structure prevents this read contract from
             // accidentally admitting a different composed USD scene.
@@ -68,6 +68,11 @@ public actor EarthUSDZExportReader
                     else if metadata.heightfieldWireNodeCount != nil { name = EarthHeightfieldWireframe.name(layer: model - 1) }
                     else { name = "Heightfield" }
                     guard meshNodes.count == 1, parsed.nodes["/Model/Geom/Mesh0"]?.displayName == name else { throw EarthUSDZArchiveReader.invalid() }
+                }
+                if metadata.pointCount != nil
+                {
+                    guard meshNodes.count == 1, parsed.nodes["/Model/Geom/Mesh0"]?.displayName == EarthPointSurface.name(layer: model - 1)
+                    else { throw EarthUSDZArchiveReader.invalid() }
                 }
                 if metadata.voxelCount != nil
                 {
@@ -113,12 +118,17 @@ public actor EarthUSDZExportReader
                 {
                     guard let ordinal = Int(path.dropFirst("/Model/Geom/Mesh".count)) else { throw EarthUSDZArchiveReader.invalid() }
                     let surface = try parsed.surface(mesh: ordinal, options: options)
+                    if let cloud = metadata.optimization?.pointCloud
+                    {
+                        guard surface.material.baseColor == EarthUSDZBuildingSettings.linearColor(cloud.solidSRGB ?? 0xFFFFFF)
+                        else { throw EarthUSDZArchiveReader.invalid() }
+                    }
                     if let field = metadata.optimization?.heightfield
                     {
                         guard surface.material.baseColor == EarthUSDZBuildingSettings.linearColor(field.lines?.sRGB ?? field.solidSRGB ?? 0xFFFFFF)
                         else { throw EarthUSDZArchiveReader.invalid() }
                     }
-                    if metadata.voxelCount != nil || metadata.optimization?.heightfield != nil
+                    if metadata.pointCount != nil || metadata.voxelCount != nil || metadata.optimization?.heightfield != nil
                     {
                         guard (surface.texturePath != nil) == options.includeTextures, !surface.material.isUnlit, surface.material.alphaMode == .opaque else { throw EarthUSDZArchiveReader.invalid() }
                     }
@@ -169,6 +179,10 @@ public actor EarthUSDZExportReader
                 decodedBytes += width * height * 4
                 let type = CGImageSourceGetType(image) as String?
                 guard type == "public.png" || type == "public.jpeg" else { throw EarthUSDZArchiveReader.invalid() }
+                if metadata.pointCount != nil
+                {
+                    guard type == "public.png", width == EarthPointSurface.side, height == EarthPointSurface.side else { throw EarthUSDZArchiveReader.invalid() }
+                }
                 if let field = metadata.optimization?.heightfield, let texture = field.texture, let request = metadata.captureIdentity?.request
                 {
                     let spacing = Double(field.spacing.rawValue)
@@ -241,6 +255,12 @@ public actor EarthUSDZExportReader
                             guard mesh.vertexCount.isMultiple(of: 4), (count * 4 ... count * 12).contains(mesh.vertexCount / 4),
                                   submesh.indexCount == mesh.vertexCount / 4 * 6 else { throw EarthUSDZArchiveReader.invalid() }
                         }
+                        if let total = metadata.pointCount, let cloud = metadata.optimization?.pointCloud
+                        {
+                            let count = min(EarthPointSurface.batch, total - (model - 1) * EarthPointSurface.batch)
+                            guard mesh.vertexCount == count * cloud.shape.vertices, submesh.indexCount == count * cloud.shape.triangles * 3
+                            else { throw EarthUSDZArchiveReader.invalid() }
+                        }
                         if let voxelCount = metadata.voxelCount
                         {
                             let count = min(EarthVoxelSurface.batch, voxelCount - (model - 1) * EarthVoxelSurface.batch)
@@ -312,7 +332,7 @@ public actor EarthUSDZExportReader
                         return n >= 3 && mesh.vertices.count.isMultiple(of: 6) && mesh.triangleIndices.count.isMultiple(of: 12) && holes >= 0 && holes + 1 <= n / 3
                     }) else { throw EarthUSDZArchiveReader.invalid() }
                 }
-                if metadata.optimization?.usesBuildingBoxes == true || metadata.voxelCount != nil || metadata.optimization?.heightfield != nil
+                if metadata.optimization?.usesBuildingBoxes == true || metadata.pointCount != nil || metadata.voxelCount != nil || metadata.optimization?.heightfield != nil
                 {
                     guard vertexCount == metadata.vertexCount else { throw EarthUSDZArchiveReader.invalid() }
                 }

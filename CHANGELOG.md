@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Export and reopen [Point Cloud USDZ](docs/TECHNICAL_REFERENCE.md#point-cloud-usdz)
+  with configurable sample spacing, shape, marker size and captured or solid colors.
+
 - Export and reopen a lit [Heightfield USDZ](docs/TECHNICAL_REFERENCE.md#heightfield-usdz)
   with adjustable spacing and vertical scale. Choose a color ramp, a solid
   sRGB color, a projected image with configurable resolution and gap fill,

@@ -13,6 +13,12 @@ public struct EarthUSDZExportPlan: Sendable
     public var buildingBoxCount: Int? { optimization?.usesBuildingBoxes == true ? buildings?.count : nil }
     public var footprintCount: Int? { optimization?.usesExtrudedFootprints == true ? buildings?.count : nil }
     public let buildingSettings: EarthUSDZBuildingSettings?
+    public var pointCount: Int?
+    {
+        if case let .points(cloud) = surface { return cloud.points.count }
+        return nil
+    }
+
     public var voxelCount: Int?
     {
         if case let .voxels(voxels) = surface { return voxels.cells.count }
@@ -21,6 +27,7 @@ public struct EarthUSDZExportPlan: Sendable
 
     enum Surface: Sendable
     {
+        case points(EarthPointSurface)
         case voxels(EarthVoxelSurface)
         case heightfield(EarthHeightfieldSurface)
 
@@ -28,6 +35,7 @@ public struct EarthUSDZExportPlan: Sendable
         {
             switch self
             {
+                case let .points(cloud): cloud.layerCount
                 case let .voxels(grid): grid.layerCount
                 case let .heightfield(field): field.layerCount
             }
@@ -85,6 +93,8 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
     public let incompleteBoxCount: Int?
     /// Number of roof or wall faces with less than half their texels observed.
     public let lowCoverageFaceCount: Int?
+    /// Version 14 counts the samples before expanding their marker geometry.
+    public internal(set) var pointCount: Int?
     /// Number of cells with at least one exposed face.
     public internal(set) var voxelCount: Int?
     /// Version 10 counts unique grid intersections across all wireframe layers.
@@ -112,6 +122,7 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
 
     var layerIDs: [Int]
     {
+        if let pointCount { return Array(1 ... (1 + (pointCount - 1) / EarthPointSurface.batch)) }
         if let count = heightfieldTerraceLayerCount { return Array(1 ... count) }
         if let count = heightfieldContourSegmentCount { return Array(1 ... (1 + (count - 1) / EarthHeightfieldContours.batch)) }
         if let count = heightfieldWireNodeCount { return Array(1 ... (1 + (count - 1) / EarthHeightfieldWireframe.batch)) }
@@ -157,6 +168,7 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
                   buildingSettings.spatialBatches == (buildingBatches != nil) else { throw EarthUSDZExportError.sourceChanged }
         }
         else if buildingBatches != nil { throw EarthUSDZExportError.sourceChanged }
+        guard (pointCount != nil) == (optimization?.pointCloud != nil) else { throw EarthUSDZExportError.sourceChanged }
         guard (heightfieldTerraceLayerCount != nil) == (optimization?.heightfield?.terraceStepMeters != nil) else { throw EarthUSDZExportError.sourceChanged }
         guard (heightfieldContourSegmentCount != nil) == (optimization?.heightfield?.contours != nil) else { throw EarthUSDZExportError.sourceChanged }
         guard (heightfieldWireNodeCount != nil) == (optimization?.heightfield?.wireframe != nil) else { throw EarthUSDZExportError.sourceChanged }
@@ -194,6 +206,16 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
                   triangleCount % trianglesPerBox == (groundLayer == nil ? 0 : 2),
                   triangleCount / trianglesPerBox <= EarthBuildingBoxes.archiveCapacity,
                   vertexCount == triangleCount * 2
+            else { throw EarthUSDZExportError.sourceChanged }
+        }
+        else if let cloud = optimization?.pointCloud
+        {
+            try cloud.validate()
+            guard formatVersion == 14, captureIdentity != nil, preparationComplete, coversEntireSource, maximumErrorMeters == 0,
+                  glbDestinationProfile == nil, buildingGroundMeters == nil, incompleteBoxCount == nil,
+                  options == cloud.options, let pointCount, pointCount > 0,
+                  (pointCount - 1) / EarthPointSurface.batch < (Int(UInt16.max) - 2) / (options.includeTextures ? 3 : 2),
+                  vertexCount == pointCount * cloud.shape.vertices, triangleCount == pointCount * cloud.shape.triangles
             else { throw EarthUSDZExportError.sourceChanged }
         }
         else if let field = optimization?.heightfield
@@ -307,15 +329,24 @@ public actor EarthUSDZExporter
         let buildingSettings = settings == .init() ? nil : settings
         try buildingSettings?.validate()
         guard buildingSettings?.supports(optimization) != false else { throw EarthUSDZExportError.invalidOptions }
-        // Heightfield uses one output texture at most. Charge the projected image or ramp once.
-        let sourceTextures = (options.includeTextures && optimization?.heightfield == nil) || buildingSettings?.textureSize != nil
+        // Generated surfaces charge the output projection, ramp or palettes below.
+        let generated = optimization?.heightfield != nil || optimization?.pointCloud != nil
+        let sourceTextures = (options.includeTextures && !generated) || buildingSettings?.textureSize != nil
         let (snapshot, count, estimate) = try EarthGLBExporter.inspect(collection: collection, selection: selection, includeTextures: sourceTextures)
         if let identity
         {
             try identity.validate()
             guard identity.request.center == snapshot.geographicOrigin else { throw EarthUSDZExportError.sourceChanged }
         }
-        var issues = optimization?.heightfield == nil ? EarthGLBExporter.requirementIssues(estimate, profile: destination) : []
+        var issues = generated ? [] : EarthGLBExporter.requirementIssues(estimate, profile: destination)
+        var pointCloud: EarthPointCloud?
+        if let cloud = optimization?.pointCloud
+        {
+            guard options == cloud.options, let identity else { throw EarthUSDZExportError.invalidOptions }
+            guard count == snapshot.modelCount, snapshot.state == .ready, snapshot.coversEntireSource
+            else { throw EarthUSDZExportError.requirements(["Point Cloud requires all models from a complete preparation."]) }
+            pointCloud = try EarthPointCloud(request: identity.request, settings: cloud)
+        }
         var voxelGrid: EarthVoxelGrid?
         if let grid = optimization?.voxelGrid
         {
@@ -360,15 +391,17 @@ public actor EarthUSDZExporter
                     {
                         for mesh in capture.meshes { try sampler?.consume(mesh) }
                     }
-                    if let voxelGrid
+                    if voxelGrid != nil || pointCloud != nil
                     {
                         for mesh in capture.meshes
                         {
                             guard capture.materials.indices.contains(mesh.materialIndex) else { throw EarthUSDZExportError.sourceChanged }
-                            try voxelGrid.consume(mesh, material: capture.materials[mesh.materialIndex])
+                            let material = capture.materials[mesh.materialIndex]
+                            try voxelGrid?.consume(mesh, material: material)
+                            try pointCloud?.consume(mesh, material: material)
                         }
                     }
-                    if options.includeTextures, sampler == nil, voxelGrid == nil
+                    if options.includeTextures, sampler == nil, voxelGrid == nil, pointCloud == nil
                     {
                         for image in capture.materials.compactMap(\.baseColorTexture)
                             where image.usesNearestMagnification || image.usesNearestMinification || image.mipmapFilter == .nearest
@@ -397,6 +430,13 @@ public actor EarthUSDZExporter
             guard members < Int(UInt16.max) else { throw EarthUSDZExportError.requirements(["Choose a coarser grid, larger step height or larger contour interval for this many Heightfield layers."]) }
             issues += try EarthGLBExporter.requirementIssues(field.estimate(), profile: destination)
             surface = .heightfield(field)
+        }
+        if let cloud = try pointCloud?.finish()
+        {
+            let members = 1 + cloud.layerCount * (options.includeTextures ? 3 : 2)
+            guard members < Int(UInt16.max) else { throw EarthUSDZExportError.requirements(["Too many point layers for USDZ. Increase sample spacing."]) }
+            issues += try EarthGLBExporter.requirementIssues(cloud.estimate(), profile: destination)
+            surface = .points(cloud)
         }
         if let voxels = try voxelGrid?.finish()
         {
@@ -601,6 +641,8 @@ public actor EarthUSDZExporter
                                 guard let fieldMaterial else { throw EarthUSDZExportError.sourceChanged }
                                 mesh = try field.mesh(layer: layer)
                                 material = fieldMaterial
+                            case let .points(cloud):
+                                (mesh, material) = try cloud.layer(layer)
                             case let .voxels(grid):
                                 (mesh, material) = try grid.layer(layer)
                         }
@@ -690,6 +732,7 @@ public actor EarthUSDZExporter
             }
             let version: Int
             if let field = plan.optimization?.heightfield { version = field.formatVersion }
+            else if plan.pointCount != nil { version = 14 }
             else if plan.voxelCount != nil { version = 7 }
             else if let settings = plan.buildingSettings { version = settings.wireframe == nil ? 4 : 6 }
             else if plan.buildings != nil { version = plan.footprintCount == nil ? 2 : 3 }
@@ -719,6 +762,7 @@ public actor EarthUSDZExporter
                 incompleteBoxCount: plan.footprintCount == nil ? plan.buildings?.incomplete : nil,
                 lowCoverageFaceCount: plan.buildings == nil ? nil : bake?.lowCoverageFaceCount
             )
+            metadata.pointCount = plan.pointCount
             metadata.voxelCount = plan.voxelCount
             if case let .heightfield(field) = plan.surface
             {
