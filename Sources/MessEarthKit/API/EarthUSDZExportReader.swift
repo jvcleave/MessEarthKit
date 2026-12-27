@@ -36,7 +36,7 @@ public actor EarthUSDZExportReader
                   metadata.vertexCount <= limits.maximumVertices, metadata.triangleCount <= limits.maximumVertices,
                   metadata.selectedModels.count <= limits.maximumNodes,
                   (metadata.buildingMeshCount ?? 0) <= limits.maximumNodes,
-                  metadata.heightfieldWireNodeCount == nil || metadata.layerIDs.count <= limits.maximumNodes
+                  metadata.optimization?.heightfield == nil || metadata.layerIDs.count <= limits.maximumNodes
             else { throw EarthImportError.limitExceeded("Exported USDZ geometry or nodes.") }
             // Exact root/reference structure prevents this read contract from
             // accidentally admitting a different composed USD scene.
@@ -62,7 +62,10 @@ public actor EarthUSDZExportReader
                 let options = metadata.options(for: model)
                 if metadata.optimization?.heightfield != nil
                 {
-                    let name = metadata.heightfieldWireNodeCount == nil ? "Heightfield" : EarthHeightfieldWireframe.name(layer: model - 1)
+                    let name: String
+                    if metadata.heightfieldContourSegmentCount != nil { name = EarthHeightfieldContours.name(layer: model - 1) }
+                    else if metadata.heightfieldWireNodeCount != nil { name = EarthHeightfieldWireframe.name(layer: model - 1) }
+                    else { name = "Heightfield" }
                     guard meshNodes.count == 1, parsed.nodes["/Model/Geom/Mesh0"]?.displayName == name else { throw EarthUSDZArchiveReader.invalid() }
                 }
                 if metadata.voxelCount != nil
@@ -111,7 +114,7 @@ public actor EarthUSDZExportReader
                     let surface = try parsed.surface(mesh: ordinal, options: options)
                     if let field = metadata.optimization?.heightfield
                     {
-                        guard surface.material.baseColor == EarthUSDZBuildingSettings.linearColor(field.wireframe?.sRGB ?? field.solidSRGB ?? 0xFFFFFF)
+                        guard surface.material.baseColor == EarthUSDZBuildingSettings.linearColor(field.lines?.sRGB ?? field.solidSRGB ?? 0xFFFFFF)
                         else { throw EarthUSDZArchiveReader.invalid() }
                     }
                     if metadata.voxelCount != nil || metadata.optimization?.heightfield != nil
@@ -219,6 +222,12 @@ public actor EarthUSDZExportReader
                               submesh.geometryType == .triangles, submesh.indexCount >= 3, submesh.indexCount.isMultiple(of: 3),
                               indexCount <= limits.maximumVertices * 3, submesh.indexCount <= limits.maximumVertices * 3 - indexCount
                         else { throw EarthImportError.limitExceeded("Exported USDZ triangle indices.") }
+                        if let segments = metadata.heightfieldContourSegmentCount
+                        {
+                            let count = min(EarthHeightfieldContours.batch, segments - (model - 1) * EarthHeightfieldContours.batch)
+                            guard mesh.vertexCount.isMultiple(of: 4), (count * 4 ... count * 6).contains(mesh.vertexCount / 4),
+                                  submesh.indexCount == mesh.vertexCount / 4 * 6 else { throw EarthUSDZArchiveReader.invalid() }
+                        }
                         if let nodes = metadata.heightfieldWireNodeCount
                         {
                             let count = min(EarthHeightfieldWireframe.batch, nodes - (model - 1) * EarthHeightfieldWireframe.batch)

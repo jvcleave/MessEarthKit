@@ -1055,3 +1055,111 @@ func heightfieldWiresJoinOnceAndKeepCellCentersAndGapsOpen(width: Int) throws
     #expect(throws: EarthUSDZExportError.self) { try EarthHeightfieldSettings(solidSRGB: 0, wireframe: .init()).validate() }
     #expect(throws: EarthUSDZExportError.self) { try EarthHeightfieldSettings(wireframe: .init(widthCentimeters: 201)).validate() }
 }
+
+@Test func heightfieldContoursJoinLoopsAndPreserveOutlinesWhenFlattened() throws
+{
+    // Four sloping triangles form a pyramid spanning negative and positive elevations.
+    let p: [SIMD3<Float>] = [SIMD3(-6, -15, -6), SIMD3(6, -15, -6), SIMD3(6, -15, 6), SIMD3(-6, -15, 6), SIMD3(0, 15, 0)]
+    let indices: [UInt32] = [0, 4, 1, 1, 4, 2, 2, 4, 3, 3, 4, 0]
+    func trace(_ percent: Int) throws -> EarthHeightfieldContours
+    {
+        try EarthHeightfieldContours(positions: p, indices: indices, minimum: -15, heightPercent: percent, style: .init(intervalMeters: 10, line: .init(widthCentimeters: 50)))
+    }
+    let contours = try trace(100)
+    let mesh = try contours.mesh(), flat = try trace(0).mesh()
+    #expect(contours.count == 12)
+    #expect(mesh.triangleIndices.count == 12 * 8 * 3)
+    #expect(try contours.estimate().vertexCount == mesh.vertices.count)
+    #expect(try contours.estimate().indexCount == mesh.triangleIndices.count)
+    #expect(Set(mesh.vertices.map(\.position.y)) == [-10.25, -9.75, -0.25, 0.25, 9.75, 10.25])
+    #expect(Set(flat.vertices.map(\.position.y)) == [-15.25, -14.75])
+    #expect(mesh.triangleIndices == flat.triangleIndices)
+    for (a, b) in zip(mesh.vertices, flat.vertices)
+    {
+        #expect(a.position.x == b.position.x && a.position.z == b.position.z)
+        let half = a.position.y < -5 ? Float(5) : a.position.y > 5 ? 1 : 3
+        #expect(abs(abs(abs(a.position.x) - half) - 0.25) < 0.0001)
+    }
+    var edges: [[SIMD3<Float>]: Int] = [:]
+    for i in stride(from: 0, to: mesh.triangleIndices.count, by: 3)
+    {
+        let vertices = mesh.triangleIndices[i ..< i + 3].map { mesh.vertices[Int($0)] }
+        let points = vertices.map(\.position)
+        let cross = simd_cross(points[1] - points[0], points[2] - points[0])
+        #expect(simd_dot(simd_normalize(cross), vertices[0].normal) > 0.999)
+        for j in 0 ..< 3 { edges[[points[j], points[(j + 1) % 3]], default: 0] += 1 }
+    }
+    #expect(edges.allSatisfy { pair, count in count == 1 && edges[Array(pair.reversed())] == 1 })
+}
+
+@Test func heightfieldContoursCapOpenRunsAndDeduplicateRidges() throws
+{
+    let ridge: [SIMD3<Float>] = [SIMD3(0, 10, 0), SIMD3(8, 10, 0), SIMD3(4, 4, -4), SIMD3(4, 3, 4)]
+    let lines = try EarthHeightfieldContours(positions: ridge, indices: [0, 1, 2, 1, 0, 3], minimum: 3, heightPercent: 150, style: .init())
+    #expect(lines.count == 1)
+    let beam = try lines.mesh()
+    #expect(beam.triangleIndices.count == 36)
+    #expect(Set(beam.vertices.map(\.position.y)) == [13.375, 13.625])
+    let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 32, depthMeters: 8, rotationDegrees: 30)
+    let sampler = try EarthBuildingBoxes(request: request)
+    let angle = Float.pi / 6
+    try sampler.consume(surface(-16 ... -6, -4 ... 4, height: -5, angle: angle))
+    try sampler.consume(surface(6 ... 16, -4 ... 4, height: 15, angle: angle))
+    let style = EarthHeightfieldSettings(spacing: .four, contours: .init())
+    // The two flat patches straddle zero, but there is no slope connecting them.
+    #expect(throws: EarthUSDZExportError.self) { try sampler.heightfield(style) }
+    try sampler.consume(surface(10 ... 16, -4 ... 4, height: 25, angle: angle))
+    let mesh = try sampler.heightfield(style).mesh()
+    let east = SIMD3(cos(angle), Float(0), sin(angle))
+    #expect(mesh.vertices.allSatisfy { abs(simd_dot($0.position, east) - 10) <= 0.126 })
+    #expect(throws: EarthUSDZExportError.self) { try EarthHeightfieldSettings(contours: .init(intervalMeters: 0)).validate() }
+    #expect(throws: EarthUSDZExportError.self) { try EarthHeightfieldSettings(wireframe: .init(), contours: .init()).validate() }
+    #expect(throws: EarthUSDZExportError.self) { try EarthHeightfieldSettings(contours: .init(line: .init(sRGB: 0xFFFFFFF))).validate() }
+}
+
+@Test func heightfieldContoursReopenAndChargeActualGeometry() async throws
+{
+    let parent = try preparationParent()
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 64, depthMeters: 64)
+    let transform = simd_double4x4(columns: (SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(1, 0, 0, 0), SIMD4(6378137, 0, 0, 1)))
+    let raw = try preparationArchive(parent: parent, count: 1, sourceOverride: roofGridGLB(count: 0, courtyard: true), transformOverride: transform, requestOverride: request)
+    let profile = try EarthPreparationProfile()
+    let collection = try await EarthModelPreparer().prepare(archive: raw, directoryURL: parent.appendingPathComponent("prepared"), profile: profile)
+    let identity = try EarthCaptureIdentity(locationName: "Relief", request: raw.request, detailName: "Standard")
+    let exporter = EarthUSDZExporter()
+    let field = EarthHeightfieldSettings(spacing: .four, heightPercent: 50, contours: .init(intervalMeters: 5, line: .init(widthCentimeters: 75, sRGB: 0x0080FF)))
+    let tooSmall = try EarthPreparationProfile(maximumVerticesPerModel: 289)
+    let small = try await exporter.preflight(collection: collection, destination: tooSmall, options: field.options, optimization: .init(heightfield: field), identity: identity)
+    #expect(!small.canExport)
+    let plan = try await exporter.preflight(collection: collection, destination: profile, options: field.options, optimization: .init(heightfield: field), identity: identity)
+    let file = parent.appendingPathComponent("contours.usdz")
+    let result = try await exporter.export(plan: plan, fileURL: file)
+    var metadata = try #require(try await exporter.metadata(fileURL: file))
+    #expect(metadata.formatVersion == 11 && metadata.optimization?.heightfield == field)
+    #expect(metadata.heightfieldContourSegmentCount != nil && metadata.heightfieldWireNodeCount == nil)
+    #expect(!metadata.options.includeTextures && !metadata.options.includeTextureCoordinates)
+    let capture = try await EarthUSDZExportReader().read(fileURL: file)
+    #expect(capture.identity == identity && capture.triangleCount == result.triangleCount)
+    let material = try #require(capture.materials.first)
+    #expect(!material.isUnlit && material.baseColorTexture == nil)
+    #expect(simd_distance(material.baseColor, SIMD4(0, 0.21586, 1, 1)) < 0.001)
+    metadata.heightfieldContourSegmentCount = 1
+    #expect(throws: EarthUSDZExportError.self) { try metadata.validate() }
+}
+
+@Test func heightfieldContoursKeepWindingAtTightBends() throws
+{
+    // One turn is shorter than the width of the beam, making one lid concave.
+    let p: [SIMD3<Float>] = [SIMD3(0, 10, 0), SIMD3(0.1, 10, 0), SIMD3(0.1, 10, -2), SIMD3(-1, 8, -3)]
+    let style = EarthHeightfieldSettings.Contours(line: .init(widthCentimeters: 100))
+    let lines = try EarthHeightfieldContours(positions: p, indices: [0, 1, 3, 1, 2, 3], minimum: 8, heightPercent: 100, style: style)
+    let mesh = try lines.mesh()
+    #expect(lines.count == 2 && mesh.triangleIndices.count == 60)
+    for i in stride(from: 0, to: mesh.triangleIndices.count, by: 3)
+    {
+        let v = mesh.triangleIndices[i ..< i + 3].map { mesh.vertices[Int($0)] }
+        let n = simd_cross(v[1].position - v[0].position, v[2].position - v[0].position)
+        #expect(simd_dot(n, v[0].normal) > 0)
+    }
+}

@@ -1,6 +1,6 @@
 import Foundation
 
-/// A lit sheet or grid sampled in the rotated capture frame. Empty neighborhoods stay open.
+/// A lit sheet, grid or set of contour lines sampled in the rotated capture frame. Empty neighborhoods stay open.
 public struct EarthHeightfieldSettings: Codable, Equatable, Sendable
 {
     public enum Spacing: Int, CaseIterable, Codable, Sendable
@@ -28,6 +28,20 @@ public struct EarthHeightfieldSettings: Codable, Equatable, Sendable
         }
     }
 
+    /// Trace multiples of the interval in original local meters, then scale the relief.
+    public struct Contours: Codable, Equatable, Sendable
+    {
+        public static let intervals = [1, 2, 5, 10, 20, 50]
+        public var intervalMeters: Int
+        public var line: EarthUSDZWireframeSettings
+
+        public init(intervalMeters: Int = 10, line: EarthUSDZWireframeSettings = .init())
+        {
+            self.intervalMeters = intervalMeters
+            self.line = line
+        }
+    }
+
     public var spacing: Spacing
     /// Scale relief above the lowest sampled elevation. 100 preserves sampled heights.
     public var heightPercent: Int
@@ -36,18 +50,26 @@ public struct EarthHeightfieldSettings: Codable, Equatable, Sendable
     public var texture: Texture?
     /// Joined rows and columns. Width is measured in plan and thickness vertically.
     public var wireframe: EarthUSDZWireframeSettings?
+    public var contours: Contours?
 
-    public init(spacing: Spacing = .eight, heightPercent: Int = 100, solidSRGB: UInt32? = nil, texture: Texture? = nil, wireframe: EarthUSDZWireframeSettings? = nil)
+    public init(spacing: Spacing = .eight, heightPercent: Int = 100, solidSRGB: UInt32? = nil, texture: Texture? = nil, wireframe: EarthUSDZWireframeSettings? = nil, contours: Contours? = nil)
     {
         self.spacing = spacing
         self.heightPercent = heightPercent
         self.solidSRGB = solidSRGB
         self.texture = texture
         self.wireframe = wireframe
+        self.contours = contours
     }
 
     public func validate() throws
     {
+        if let contours
+        {
+            guard solidSRGB == nil, texture == nil, wireframe == nil, Contours.intervals.contains(contours.intervalMeters)
+            else { throw EarthUSDZExportError.invalidOptions }
+            try contours.line.validate()
+        }
         if let wireframe
         {
             guard solidSRGB == nil, texture == nil else { throw EarthUSDZExportError.invalidOptions }
@@ -60,11 +82,18 @@ public struct EarthHeightfieldSettings: Codable, Equatable, Sendable
         guard (0 ... 150).contains(heightPercent), (solidSRGB ?? 0) <= 0xFFFFFF else { throw EarthUSDZExportError.invalidOptions }
     }
 
-    var formatVersion: Int { wireframe != nil ? 10 : texture == nil ? 8 : 9 }
+    var formatVersion: Int
+    {
+        if contours != nil { return 11 }
+        if wireframe != nil { return 10 }
+        return texture == nil ? 8 : 9
+    }
+
+    var lines: EarthUSDZWireframeSettings? { contours?.line ?? wireframe }
 
     public var options: EarthExportOptions
     {
-        let mapped = solidSRGB == nil && wireframe == nil
+        let mapped = solidSRGB == nil && lines == nil
         return EarthExportOptions(includeVertexColors: false, includeTextureCoordinates: mapped, includeTextures: mapped)
     }
 }

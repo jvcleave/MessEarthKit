@@ -900,8 +900,8 @@ maps the original minimum and maximum to a five-texel PNG, even when flat
 at 0 percent. Set `solidSRGB: 0x0080FF` for one opaque sRGB color without
 a texture.
 
-Set at most one of `solidSRGB`, `texture` and `wireframe`. For a projected
-color image, use the following settings.
+Set at most one of `solidSRGB`, `texture`, `wireframe` and `contours`.
+For a projected color image, use the following settings.
 
 ```swift
 let textured = EarthHeightfieldSettings(
@@ -942,6 +942,34 @@ connections and positions in memory and generates meshes in layers of
 up to 16,384 joints. A run crossing a layer boundary belongs to its
 west or north joint. Choose wider spacing to reduce file size.
 
+Contour Lines follow horizontal slices of the filled heightfield. Choose
+an interval of 1, 2, 5, 10 (default), 20 or 50 meters. Line width and color
+use the same units and defaults as Wireframe Grid.
+
+```swift
+let contours = EarthHeightfieldSettings(
+    spacing: .four, heightPercent: 100,
+    contours: .init(intervalMeters: 5,
+                    line: .init(widthCentimeters: 65, sRGB: 0x7EEBFF)))
+```
+
+Levels are multiples of the interval in unscaled local Y coordinates.
+They are relative to the model's coordinate system and carry no survey
+datum. Height scale moves their centers vertically above the sampled
+minimum. Zero percent produces a flat map with the same outlines.
+
+The SDK slices each triangle above its minimum through its maximum.
+Flat triangles and point contacts produce no segments. Adjacent triangles
+share intersection points. A ridge at an exact level is included once.
+Only complete cells contribute. The SDK reports a requirements error if
+the selected area and interval produce no lines.
+
+Lit rectangular beams meet at bends. Sharp or very short turns shorten
+the joins. Branches and open ends have caps. Nearby contours may overlap
+at large widths or low height scales. The paths remain in memory while
+the SDK writes layers of up to 16,384 segments. Preflight counts four
+quads per segment and one per cap. No textures or UVs are written.
+
 The destination budget includes the output mesh and the decoded ramp
 or projected PNG when present. The fine grid uses temporary storage as
 needed. The coarse grid, mesh and projection canvas must fit in memory.
@@ -950,7 +978,9 @@ Version 8 retains the gradient and solid profiles. Version 9 records the
 projected texture settings under `optimization.heightfield.texture` and
 checks the PNG dimensions on reopen. Version 10 stores the wire settings
 under `optimization.heightfield.wireframe` and the intersection count in
-`heightfieldWireNodeCount`. All store the source identity, credits and
+`heightfieldWireNodeCount`. Version 11 stores the interval and line style
+under `optimization.heightfield.contours` and the total segment count in
+`heightfieldContourSegmentCount`. All store the source identity, credits and
 delivered counts. The zero optimization error field does
 not estimate sampling error. Older SDK readers may reject newer versions.
 
@@ -965,7 +995,8 @@ swift run --scratch-path "$HOME/Library/Developer/Xcode/DerivedData/MessEarthKit
 
 Replace `gradient` with `texture-2048-extend` or `texture-2048-gray`
 for a projected image. Substitute any supported long edge for `2048`.
-Use `wire-75-EF8844` for a 75 cm orange grid.
+Use `wire-75-EF8844` for a 75 cm orange grid or `contours-5-65-7EEBFF`
+for 65 cm cyan contours at 5 m intervals.
 
 ### Voxel Grid USDZ
 

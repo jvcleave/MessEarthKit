@@ -98,6 +98,8 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
     public internal(set) var voxelCount: Int?
     /// Version 10 counts unique grid intersections across all wireframe layers.
     public internal(set) var heightfieldWireNodeCount: Int?
+    /// Version 11 counts horizontal contour segments before sweeping the beams.
+    public internal(set) var heightfieldContourSegmentCount: Int?
     public internal(set) var buildingSettings: EarthUSDZBuildingSettings?
     public internal(set) var buildingBatches: [[EarthUSDZBoxReference]]?
 
@@ -117,6 +119,7 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
 
     var layerIDs: [Int]
     {
+        if let count = heightfieldContourSegmentCount { return Array(1 ... (1 + (count - 1) / EarthHeightfieldContours.batch)) }
         if let count = heightfieldWireNodeCount { return Array(1 ... (1 + (count - 1) / EarthHeightfieldWireframe.batch)) }
         if optimization?.heightfield != nil { return [1] }
         if let voxelCount { return Array(1 ... (1 + (voxelCount - 1) / EarthVoxelSurface.batch)) }
@@ -160,6 +163,7 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
                   buildingSettings.spatialBatches == (buildingBatches != nil) else { throw EarthUSDZExportError.sourceChanged }
         }
         else if buildingBatches != nil { throw EarthUSDZExportError.sourceChanged }
+        guard (heightfieldContourSegmentCount != nil) == (optimization?.heightfield?.contours != nil) else { throw EarthUSDZExportError.sourceChanged }
         guard (heightfieldWireNodeCount != nil) == (optimization?.heightfield?.wireframe != nil) else { throw EarthUSDZExportError.sourceChanged }
         if let wireframeBoxes
         {
@@ -208,7 +212,15 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
             let columns = Int(captureIdentity.request.widthMeters / spacing)
             let rows = Int(captureIdentity.request.depthMeters / spacing)
             let capacity = (columns + 1) * (rows + 1)
-            if let nodes = heightfieldWireNodeCount
+            if let segments = heightfieldContourSegmentCount
+            {
+                guard columns > 0, rows > 0, segments > 0,
+                      (segments - 1) / EarthHeightfieldContours.batch < (Int(UInt16.max) - 2) / 2,
+                      vertexCount.isMultiple(of: 4), vertexCount / 2 == triangleCount, triangleCount.isMultiple(of: 4),
+                      (segments * 8 ... segments * 12).contains(triangleCount)
+                else { throw EarthUSDZExportError.sourceChanged }
+            }
+            else if let nodes = heightfieldWireNodeCount
             {
                 // Every joint belongs to at least one complete quad, so its degree is 2...4.
                 guard nodes >= 4, nodes <= capacity, (nodes - 1) / EarthHeightfieldWireframe.batch < (Int(UInt16.max) - 2) / 2,
@@ -377,7 +389,7 @@ public actor EarthUSDZExporter
         if let settings = optimization?.heightfield, let sampler
         {
             let field = try sampler.heightfield(settings)
-            guard 1 + field.layerCount * 2 < Int(UInt16.max) else { throw EarthUSDZExportError.requirements(["Choose a coarser spacing for this many Heightfield Grid layers."]) }
+            guard 1 + field.layerCount * 2 < Int(UInt16.max) else { throw EarthUSDZExportError.requirements(["Choose a coarser spacing or larger contour interval for this many Heightfield layers."]) }
             issues += try EarthGLBExporter.requirementIssues(field.estimate(), profile: destination)
             surface = .heightfield(field)
         }
@@ -690,7 +702,11 @@ public actor EarthUSDZExporter
                 lowCoverageFaceCount: plan.buildings == nil ? nil : bake?.lowCoverageFaceCount
             )
             metadata.voxelCount = plan.voxelCount
-            if case let .heightfield(field) = plan.surface { metadata.heightfieldWireNodeCount = field.wireNodeCount }
+            if case let .heightfield(field) = plan.surface
+            {
+                metadata.heightfieldWireNodeCount = field.wireNodeCount
+                metadata.heightfieldContourSegmentCount = field.contourSegmentCount
+            }
             metadata.buildingSettings = plan.buildingSettings
             if plan.buildingSettings?.wireframe != nil, let buildings = plan.buildings
             {

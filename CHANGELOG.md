@@ -5,7 +5,8 @@
 - Export and reopen a lit [Heightfield USDZ](docs/TECHNICAL_REFERENCE.md#heightfield-usdz)
   with adjustable spacing and vertical scale. Choose a color ramp, a solid
   sRGB color, a projected image with configurable resolution and gap fill,
-  or an open Wireframe Grid with adjustable line width and color.
+  an open Wireframe Grid or Contour Lines at regular elevation intervals.
+  Both line styles have adjustable width and color.
 
 - Choose a solid sRGB color for USDZ, MESS Earth and Compact voxel grids.
   Older Clay metadata retains its original color.

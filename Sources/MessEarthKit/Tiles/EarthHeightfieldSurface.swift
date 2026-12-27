@@ -9,6 +9,7 @@ struct EarthHeightfieldSurface: Sendable
     {
         case sheet(EarthMesh)
         case grid(EarthHeightfieldWireframe)
+        case contours(EarthHeightfieldContours)
     }
 
     private let geometry: Geometry
@@ -21,7 +22,17 @@ struct EarthHeightfieldSurface: Sendable
         return nil
     }
 
-    var layerCount: Int { 1 + ((wireNodeCount ?? 1) - 1) / EarthHeightfieldWireframe.batch }
+    var contourSegmentCount: Int?
+    {
+        if case let .contours(lines) = geometry { return lines.count }
+        return nil
+    }
+
+    var layerCount: Int
+    {
+        if let count = contourSegmentCount { return 1 + (count - 1) / EarthHeightfieldContours.batch }
+        return 1 + ((wireNodeCount ?? 1) - 1) / EarthHeightfieldWireframe.batch
+    }
 
     func mesh(layer: Int = 0) throws -> EarthMesh
     {
@@ -29,6 +40,7 @@ struct EarthHeightfieldSurface: Sendable
         {
             case let .sheet(mesh): mesh
             case let .grid(grid): try grid.mesh(layer: layer)
+            case let .contours(lines): try lines.mesh(layer: layer)
         }
     }
 
@@ -37,6 +49,7 @@ struct EarthHeightfieldSurface: Sendable
         switch geometry
         {
             case let .grid(grid): return try grid.estimate()
+            case let .contours(lines): return try lines.estimate()
             case let .sheet(mesh):
                 let width = projection?.width ?? (settings.solidSRGB == nil ? Self.ramp.count : 0)
                 let height = projection?.height ?? 1
@@ -136,7 +149,7 @@ struct EarthHeightfieldSurface: Sendable
             let x = Double(id % columns) - Double(columns - 1) / 2
             let z = Double(id / columns) - Double(rows - 1) / 2
             let p = (east * x + south * z) * spacing
-            let y = settings.heightPercent == 100 ? height : low + (height - low) * (Float(settings.heightPercent) / 100)
+            let y = settings.contours != nil || settings.heightPercent == 100 ? height : low + (height - low) * (Float(settings.heightPercent) / 100)
             guard y.isFinite else { throw EarthUSDZExportError.sourceChanged }
             positions.append(SIMD3(Float(p.x), y, Float(p.y)))
             lookup[id] = index
@@ -145,6 +158,7 @@ struct EarthHeightfieldSurface: Sendable
                 connections.addNode()
                 return index
             }
+            if settings.contours != nil { return index }
             normals.append(.zero)
             if settings.texture != nil
             {
@@ -159,12 +173,13 @@ struct EarthHeightfieldSurface: Sendable
         }
         func triangle(_ a: UInt32, _ b: UInt32, _ c: UInt32)
         {
+            indices.append(contentsOf: [a, b, c])
+            if settings.contours != nil { return }
             let p = positions[Int(a)]
             let n = simd_cross(positions[Int(b)] - p, positions[Int(c)] - p)
             normals[Int(a)] += n
             normals[Int(b)] += n
             normals[Int(c)] += n
-            indices.append(contentsOf: [a, b, c])
         }
         // Use the gentler diagonal, with consistent upward winding and shared
         // area-weighted normals. Omit whole quads at missing grid nodes.
@@ -198,6 +213,11 @@ struct EarthHeightfieldSurface: Sendable
             geometry = .grid(EarthHeightfieldWireframe(positions: positions, connections: connections, east: east, south: south, widthCentimeters: wire.widthCentimeters))
             return
         }
+        if let contours = settings.contours
+        {
+            geometry = .contours(try EarthHeightfieldContours(positions: positions, indices: indices, minimum: low, heightPercent: settings.heightPercent, style: contours))
+            return
+        }
         var vertices = [EarthVertex]()
         vertices.reserveCapacity(positions.count)
         for i in positions.indices
@@ -219,7 +239,7 @@ struct EarthHeightfieldSurface: Sendable
 
     func material(bake: EarthBuildingBake?) throws -> EarthMaterial
     {
-        if let wire = settings.wireframe { return wire.material }
+        if let lines = settings.lines { return lines.material }
         var texture: EarthTexture?
         if settings.texture != nil
         {
