@@ -126,6 +126,20 @@ public struct EarthUSDZOptimizationProfile: Codable, Equatable, Sendable
         maximumTextureDimension = nil
     }
 
+    /// Generated surfaces that can share identical corners without changing any face.
+    public func supportsCompactGeometry(buildingSettings: EarthUSDZBuildingSettings? = nil) -> Bool
+    {
+        if let buildingSettings
+        { return buildingSettings.wireframe != nil && buildingSettings.supports(self) }
+        if let heightfield
+        {
+            if let contours = heightfield.contours { return contours.surfaceColors == nil }
+            return heightfield.terraceStepMeters != nil
+        }
+        if case .solid = voxelGrid?.appearance { return true }
+        return false
+    }
+
     private let geometry: Geometry?
     public let triangleFraction: Float
     public let maximumErrorMeters: Float
@@ -254,6 +268,7 @@ public struct EarthUSDZExportResult: Sendable
     public let vertexCount: Int
     public let triangleCount: Int
     public let textureCount: Int
+    public let compactGeometry: Bool
     public let maximumErrorMeters: Float
     public let optimization: EarthUSDZOptimizationProfile?
 }

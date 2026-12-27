@@ -643,6 +643,39 @@ omit the vertex color attribute on readback even when the USD layer contains
 validation with a storage error. Use GLB when those colors are needed and
 USDZ validation fails. The SDK validates the channels requested by its caller.
 
+### Compact generated geometry
+
+Pass `compactGeometry: true` to `EarthUSDZExporter.preflight` to share
+identical vertices inside each generated mesh. Standard storage is the
+default. Check `profile.supportsCompactGeometry(buildingSettings: settings)`
+for wireframe Building Boxes and Stepped Buildings. Omit the building
+settings for terraced heightfields, solid contour lines or solid-color
+voxel grids. Other combinations throw `invalidOptions`.
+
+```swift
+let field = EarthHeightfieldSettings(spacing: .four, terraceStepMeters: 5)
+let plan = try await exporter.preflight(
+    collection: prepared, destination: profile, options: field.options,
+    optimization: .init(heightfield: field), identity: identity,
+    compactGeometry: true
+)
+```
+
+Positions, normals and exported UVs must match exactly. The writer keeps
+triangle order, material boundaries, images, ground layers and box runs.
+Adjacent faces can share a vertex when edited in another tool. Savings
+depend on the geometry. Preflight budgets the full generated mesh, and
+writing uses a temporary lookup per mesh. No simplification or texture
+resizing takes place.
+
+Compact deliveries use metadata version 16. `unsharedVertexCount` is the
+generated count before sharing, `vertexCount` is the delivered count and
+`sourceVertexCount` describes the input capture. The plan, result and
+metadata expose `compactGeometry`. The reader checks generated counts
+against the style and validates the stored mesh using its indices and
+delivered vertex count. Earlier readers can reject version 16.
+The version numbers for individual styles below describe Standard storage.
+
 ### Export Building Boxes
 
 For a ready preparation covering the entire source, supply the original
@@ -861,7 +894,7 @@ lights, shadows and any replacement materials.
 Versions 5 and 6 record the width and sRGB color, with 288 vertices and 144
 triangles per box. The optional ground adds four vertices and two
 triangles. Batch references follow the same box order as version 4.
-New wireframe exports use version 6. The JSON field `wireframeBoxes`
+Standard wireframe exports use version 6. The JSON field `wireframeBoxes`
 is Base64 of one 32-byte record per fitted box in ascending one-based
 box ID order. Each record contains eight little-endian Float32 values
 giving center XYZ and half-size XYZ in local meters, then the unit
@@ -1086,7 +1119,7 @@ under `optimization.heightfield.contours` and the total segment count in
 and retains the selected appearance's settings and counts. Sampled Contour
 Lines use version 15 with or without smoothing and record
 `optimization.heightfield.contours.surfaceColors.extendNearest`.
-Other appearances without smoothing keep versions 8–12.
+Other Standard appearances without smoothing keep versions 8–12.
 All store the source identity, credits and
 delivered counts. The zero optimization error field does
 not estimate sampling error. Older SDK readers may reject newer versions.

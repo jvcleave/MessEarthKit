@@ -242,17 +242,21 @@ public actor EarthUSDZExportReader
                               submesh.geometryType == .triangles, submesh.indexCount >= 3, submesh.indexCount.isMultiple(of: 3),
                               indexCount <= limits.maximumVertices * 3, submesh.indexCount <= limits.maximumVertices * 3 - indexCount
                         else { throw EarthImportError.limitExceeded("Exported USDZ triangle indices.") }
+                        let triangles = submesh.indexCount / 3
+                        // Compact shares corners. Derive face counts from the unchanged indices.
+                        let quadVertices = triangles * 2
+                        let validQuads = triangles.isMultiple(of: 2) && (metadata.compactGeometry ? mesh.vertexCount <= quadVertices : mesh.vertexCount == quadVertices)
                         if metadata.heightfieldTerraceLayerCount != nil
                         {
                             guard mesh.vertexCount <= EarthHeightfieldTerraces.maximumLayerVertices,
-                                  mesh.vertexCount <= submesh.indexCount, submesh.indexCount / 3 <= mesh.vertexCount
+                                  mesh.vertexCount <= submesh.indexCount, metadata.compactGeometry || triangles <= mesh.vertexCount,
+                                  triangles <= EarthHeightfieldTerraces.maximumLayerVertices
                             else { throw EarthUSDZArchiveReader.invalid() }
                         }
                         if let segments = metadata.heightfieldContourSegmentCount
                         {
                             let count = min(EarthHeightfieldContours.batch, segments - (model - 1) * EarthHeightfieldContours.batch)
-                            guard mesh.vertexCount.isMultiple(of: 4), (count * 4 ... count * 6).contains(mesh.vertexCount / 4),
-                                  submesh.indexCount == mesh.vertexCount / 4 * 6 else { throw EarthUSDZArchiveReader.invalid() }
+                            guard validQuads, (count * 4 ... count * 6).contains(triangles / 2) else { throw EarthUSDZArchiveReader.invalid() }
                         }
                         if let nodes = metadata.heightfieldWireNodeCount
                         {
@@ -269,8 +273,7 @@ public actor EarthUSDZExportReader
                         if let voxelCount = metadata.voxelCount
                         {
                             let count = min(EarthVoxelSurface.batch, voxelCount - (model - 1) * EarthVoxelSurface.batch)
-                            guard mesh.vertexCount.isMultiple(of: 4), (count ... count * 6).contains(mesh.vertexCount / 4),
-                                  submesh.indexCount == mesh.vertexCount / 4 * 6 else { throw EarthUSDZArchiveReader.invalid() }
+                            guard validQuads, (count ... count * 6).contains(triangles / 2) else { throw EarthUSDZArchiveReader.invalid() }
                         }
                         if metadata.buildingBoxCount != nil
                         {
@@ -282,8 +285,7 @@ public actor EarthUSDZExportReader
                             {
                                 let offset = (model - 1) * metadata.layerSize + ordinal
                                 let count = metadata.buildingBatches?[offset].count ?? 1
-                                let triangles = count * metadata.trianglesPerBox
-                                guard mesh.vertexCount == triangles * 2, submesh.indexCount == triangles * 3 else { throw EarthUSDZArchiveReader.invalid() }
+                                guard validQuads, triangles == count * metadata.trianglesPerBox else { throw EarthUSDZArchiveReader.invalid() }
                             }
                         }
                         let indexSize: Int

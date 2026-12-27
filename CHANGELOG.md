@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- [Compact generated geometry](docs/TECHNICAL_REFERENCE.md#compact-generated-geometry)
+  shares vertices in terraced heightfields, solid contour lines, solid voxels
+  and wireframe buildings. USDZ readers can reopen version 16 deliveries.
+
 - [Contour Lines](docs/TECHNICAL_REFERENCE.md#heightfield-usdz) can sample
   captured surfaces before height scaling. Choose a fallback color and
   optionally extend colors along connected lines. Solid remains the default.

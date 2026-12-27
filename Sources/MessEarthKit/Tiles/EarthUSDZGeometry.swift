@@ -5,6 +5,39 @@ import simd
 /// Native objects never leave this synchronous call on the export worker.
 enum EarthUSDZGeometry
 {
+    private struct Corner: Hashable
+    {
+        let position: SIMD3<Float>
+        let normal: SIMD3<Float>
+        let uv: SIMD2<Float>
+    }
+
+    /// Share only identical delivered attributes inside this material and mesh.
+    /// Keep every index in order, including the contiguous runs identifying boxes.
+    static func compact(_ mesh: EarthMesh, options: EarthExportOptions) throws -> EarthMesh
+    {
+        guard options.includeNormals, !options.includeVertexColors else { throw EarthUSDZExportError.invalidOptions }
+        var lookup = [Corner: UInt32]()
+        var vertices = [EarthVertex]()
+        var indices = [UInt32]()
+        indices.reserveCapacity(mesh.triangleIndices.count)
+        for (offset, index) in mesh.triangleIndices.enumerated()
+        {
+            if offset.isMultiple(of: 4096) { try Task.checkCancellation() }
+            let vertex = mesh.vertices[Int(index)]
+            let corner = Corner(position: vertex.position, normal: vertex.normal, uv: options.includeTextureCoordinates ? vertex.textureCoordinate : .zero)
+            if let shared = lookup[corner] { indices.append(shared) }
+            else
+            {
+                guard let next = UInt32(exactly: vertices.count) else { throw EarthUSDZExportError.optimization }
+                lookup[corner] = next
+                vertices.append(vertex)
+                indices.append(next)
+            }
+        }
+        return EarthMesh(id: mesh.id, name: mesh.name, vertices: vertices, triangleIndices: indices, materialIndex: mesh.materialIndex)
+    }
+
     static func write(_ meshes: [EarthMesh], options: EarthExportOptions, fileURL: URL) throws -> Int
     {
         guard MDLAsset.canExportFileExtension("usdc") else { throw EarthUSDZExportError.requirements(["Binary USD export is unavailable on this system."]) }

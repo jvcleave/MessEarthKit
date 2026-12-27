@@ -1411,3 +1411,77 @@ func heightfieldContoursSampleWallAtOriginalLevelsAndKeepGapsLocal(extend: Bool)
     #expect(throws: EarthUSDZExportError.self) { try EarthPointCloudSettings(sizeCentimeters: 0).validate() }
     #expect(throws: EarthUSDZExportError.self) { try EarthPointCloudSettings(solidSRGB: 0x01000000).validate() }
 }
+
+@Test func compactGeneratedUSDZPreservesOrderedCornersAndRejectsUnsupportedStyles() async throws
+{
+    let parent = try preparationParent()
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let request = try EarthDownloadRequest(center: .init(latitude: 0, longitude: 0), widthMeters: 64, depthMeters: 64)
+    let transform = simd_double4x4(columns: (SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(1, 0, 0, 0), SIMD4(6378137, 0, 0, 1)))
+    let raw = try preparationArchive(parent: parent, count: 1, sourceOverride: roofGridGLB(count: 0, courtyard: true), transformOverride: transform, requestOverride: request)
+    let destination = try EarthPreparationProfile()
+    let collection = try await EarthModelPreparer().prepare(archive: raw, directoryURL: parent.appendingPathComponent("prepared"), profile: destination)
+    let identity = try EarthCaptureIdentity(locationName: "Courtyard", request: raw.request, detailName: "Standard")
+    let exporter = EarthUSDZExporter()
+    let cases: [(EarthUSDZOptimizationProfile, EarthUSDZBuildingSettings?)] = [
+        (.init(heightfield: .init(spacing: .four, texture: .init(longEdge: 256), terraceStepMeters: 5, smoothing: .light)), nil),
+        (.init(heightfield: .init(spacing: .four, solidSRGB: 0xFAB123, terraceStepMeters: 50)), nil),
+        (.init(heightfield: .init(spacing: .four, contours: .init(intervalMeters: 5))), nil),
+        (.init(voxelGrid: .init(size: .two, appearance: .solid(sRGB: 0x0080FF))), nil),
+        (.buildingBoxes, .init(wireframe: .init())),
+        (.steppedBuildings, .init(spatialBatches: true, ground: .textured(longEdge: 256, extendNearest: true), wireframe: .init())),
+    ]
+    for (i, pair) in cases.enumerated()
+    {
+        let (style, buildings) = pair
+        let options = try #require(style.heightfield?.options ?? style.voxelGrid?.options ?? style.buildingOptions)
+        func deliver(_ compact: Bool) async throws -> (EarthUSDZExportMetadata, EarthCapture)
+        {
+            let plan = try await exporter.preflight(collection: collection, destination: destination, options: options, optimization: style, identity: identity, buildingSettings: buildings, compactGeometry: compact)
+            let file = parent.appendingPathComponent("surface-\(i)-\(compact).usdz")
+            let result = try await exporter.export(plan: plan, fileURL: file)
+            let info = try #require(try await exporter.metadata(fileURL: file))
+            #expect(info.compactGeometry == compact && result.compactGeometry == compact && (info.formatVersion == 16) == compact)
+            #expect(info.optimization == style && info.captureIdentity == identity && info.buildingSettings == buildings)
+            return try await (info, EarthUSDZExportReader().read(fileURL: file))
+        }
+        let (original, a) = try await deliver(false)
+        let (compact, b) = try await deliver(true)
+        #expect(compact.unsharedVertexCount == original.vertexCount && compact.vertexCount < original.vertexCount)
+        #expect(compact.triangleCount == original.triangleCount && compact.sourceVertexCount == original.sourceVertexCount)
+        #expect(compact.voxelCount == original.voxelCount && compact.heightfieldContourSegmentCount == original.heightfieldContourSegmentCount)
+        #expect(compact.wireframeBoxes == original.wireframeBoxes && compact.buildingBoxCount == original.buildingBoxCount)
+        #expect(compact.buildingBatches?.map { $0.map(\.box) } == original.buildingBatches?.map { $0.map(\.box) })
+        #expect(b.attributions == a.attributions && b.identity == a.identity && b.geographicOrigin == a.geographicOrigin)
+        try #require(a.meshes.count == b.meshes.count)
+        for (left, right) in zip(a.meshes, b.meshes)
+        {
+            let first = a.materials[left.materialIndex], second = b.materials[right.materialIndex]
+            #expect(first.baseColor == second.baseColor && first.baseColorTexture?.encodedImage == second.baseColorTexture?.encodedImage)
+            #expect(left.name == right.name && left.triangleIndices.count == right.triangleIndices.count)
+            let unchanged = zip(left.triangleIndices, right.triangleIndices).allSatisfy
+            { u, v in
+                let x = left.vertices[Int(u)], y = right.vertices[Int(v)]
+                return x.position == y.position && x.normal == y.normal && x.textureCoordinate == y.textureCoordinate
+            }
+            #expect(unchanged)
+        }
+        var invalid = compact
+        invalid.unsharedVertexCount = nil
+        #expect(throws: EarthUSDZExportError.self) { try invalid.validate() }
+        invalid.unsharedVertexCount = compact.vertexCount - 1
+        #expect(throws: EarthUSDZExportError.self) { try invalid.validate() }
+    }
+    let excluded: [EarthUSDZOptimizationProfile] = [
+        .init(heightfield: .init()), .init(heightfield: .init(wireframe: .init())),
+        .init(heightfield: .init(contours: .init(surfaceColors: .init()))),
+        .init(voxelGrid: .init()), .init(voxelGrid: .init(appearance: .clay)),
+        .init(pointCloud: .init()), .buildingBoxes, .extrudedFootprints, try .init(),
+    ]
+    for style in excluded
+    {
+        let options = style.heightfield?.options ?? style.voxelGrid?.options ?? style.pointCloud?.options ?? style.buildingOptions ?? .full
+        await #expect(throws: EarthUSDZExportError.invalidOptions)
+        { _ = try await exporter.preflight(collection: collection, destination: destination, options: options, optimization: style, identity: identity, compactGeometry: true) }
+    }
+}

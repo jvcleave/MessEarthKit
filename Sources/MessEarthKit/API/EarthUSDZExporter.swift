@@ -13,6 +13,7 @@ public struct EarthUSDZExportPlan: Sendable
     public var buildingBoxCount: Int? { optimization?.usesBuildingBoxes == true ? buildings?.count : nil }
     public var footprintCount: Int? { optimization?.usesExtrudedFootprints == true ? buildings?.count : nil }
     public let buildingSettings: EarthUSDZBuildingSettings?
+    public let compactGeometry: Bool
     public var pointCount: Int?
     {
         if case let .points(cloud) = surface { return cloud.points.count }
@@ -93,6 +94,11 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
     public let incompleteBoxCount: Int?
     /// Number of roof or wall faces with less than half their texels observed.
     public let lowCoverageFaceCount: Int?
+    /// Version 16 records the generated vertex count before sharing identical corners.
+    /// The source count still describes the prepared capture.
+    public internal(set) var unsharedVertexCount: Int?
+    public var compactGeometry: Bool { unsharedVertexCount != nil }
+
     /// Version 14 counts the samples before expanding their marker geometry.
     public internal(set) var pointCount: Int?
     /// Number of cells with at least one exposed face.
@@ -161,6 +167,14 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
 
     func validate() throws
     {
+        guard (formatVersion == 16) == compactGeometry else { throw EarthUSDZExportError.sourceChanged }
+        let generatedVertices = unsharedVertexCount ?? vertexCount
+        if compactGeometry
+        {
+            guard optimization?.supportsCompactGeometry(buildingSettings: buildingSettings) == true,
+                  vertexCount >= 3, vertexCount <= generatedVertices,
+                  buildingSettings == nil || wireframeBoxes != nil else { throw EarthUSDZExportError.sourceChanged }
+        }
         if let buildingSettings
         {
             try buildingSettings.validate()
@@ -174,7 +188,7 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
         guard (heightfieldWireNodeCount != nil) == (optimization?.heightfield?.wireframe != nil) else { throw EarthUSDZExportError.sourceChanged }
         if let wireframeBoxes
         {
-            guard formatVersion == 6, buildingSettings?.wireframe != nil,
+            guard compactGeometry || formatVersion == 6, buildingSettings?.wireframe != nil,
                   wireframeBoxes.count.isMultiple(of: 32), wireframeBoxes.count / 32 == buildingBoxCount
             else { throw EarthUSDZExportError.sourceChanged }
             try EarthBuildingWireframe.validate(wireframeBoxes)
@@ -201,11 +215,11 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
         else if footprintCount != nil || incompleteFootprintCount != nil { throw EarthUSDZExportError.sourceChanged }
         else if optimization?.usesBuildingBoxes == true
         {
-            guard formatVersion == (wireframeBoxes != nil ? 6 : buildingSettings?.wireframe != nil ? 5 : buildingSettings == nil ? 2 : 4), triangleCount >= trianglesPerBox,
+            guard compactGeometry || formatVersion == (wireframeBoxes != nil ? 6 : buildingSettings?.wireframe != nil ? 5 : buildingSettings == nil ? 2 : 4), triangleCount >= trianglesPerBox,
                   let incompleteBoxCount, (0 ... triangleCount / trianglesPerBox).contains(incompleteBoxCount),
                   triangleCount % trianglesPerBox == (groundLayer == nil ? 0 : 2),
                   triangleCount / trianglesPerBox <= EarthBuildingBoxes.archiveCapacity,
-                  vertexCount == triangleCount * 2
+                  generatedVertices == triangleCount * 2
             else { throw EarthUSDZExportError.sourceChanged }
         }
         else if let cloud = optimization?.pointCloud
@@ -221,9 +235,9 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
         else if let field = optimization?.heightfield
         {
             try field.validate()
-            guard formatVersion == field.formatVersion, let captureIdentity, preparationComplete, coversEntireSource, maximumErrorMeters == 0,
+            guard compactGeometry || formatVersion == field.formatVersion, let captureIdentity, preparationComplete, coversEntireSource, maximumErrorMeters == 0,
                   glbDestinationProfile == nil, buildingGroundMeters == nil, incompleteBoxCount == nil,
-                  options == field.options, triangleCount >= 2, vertexCount >= 4,
+                  options == field.options, triangleCount >= 2, generatedVertices >= 4,
                   field.terraceStepMeters != nil || triangleCount.isMultiple(of: 2)
             else { throw EarthUSDZExportError.sourceChanged }
             let spacing = Double(field.spacing.rawValue)
@@ -234,15 +248,15 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
             {
                 guard columns > 0, rows > 0, layers > 0, layers <= columns * rows * 2,
                       layers <= (Int(UInt16.max) - 3) / 2,
-                      vertexCount <= layers * EarthHeightfieldTerraces.maximumLayerVertices,
-                      vertexCount >= layers * 3, triangleCount <= vertexCount, vertexCount <= triangleCount * 3
+                      generatedVertices <= layers * EarthHeightfieldTerraces.maximumLayerVertices,
+                      vertexCount >= layers * 3, triangleCount <= generatedVertices, generatedVertices <= triangleCount * 3
                 else { throw EarthUSDZExportError.sourceChanged }
             }
             else if let segments = heightfieldContourSegmentCount
             {
                 guard columns > 0, rows > 0, segments > 0,
                       (segments - 1) / EarthHeightfieldContours.batch < (Int(UInt16.max) - 2) / (options.includeTextures ? 3 : 2),
-                      vertexCount.isMultiple(of: 4), vertexCount / 2 == triangleCount, triangleCount.isMultiple(of: 4),
+                      generatedVertices.isMultiple(of: 4), generatedVertices / 2 == triangleCount, triangleCount.isMultiple(of: 4),
                       (segments * 8 ... segments * 12).contains(triangleCount)
                 else { throw EarthUSDZExportError.sourceChanged }
             }
@@ -264,11 +278,11 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
         }
         else if let grid = optimization?.voxelGrid
         {
-            guard formatVersion == 7, captureIdentity != nil, preparationComplete, coversEntireSource, maximumErrorMeters == 0,
+            guard compactGeometry || formatVersion == 7, captureIdentity != nil, preparationComplete, coversEntireSource, maximumErrorMeters == 0,
                   glbDestinationProfile == nil, buildingGroundMeters == nil, incompleteBoxCount == nil,
                   options == grid.options, let voxelCount, voxelCount > 0, (voxelCount - 1) / EarthVoxelSurface.batch < (Int(UInt16.max) - 2) / (options.includeTextures ? 3 : 2),
                   triangleCount.isMultiple(of: 2), (voxelCount ... voxelCount * 6).contains(triangleCount / 2),
-                  vertexCount.isMultiple(of: 4), vertexCount / 2 == triangleCount else { throw EarthUSDZExportError.sourceChanged }
+                  generatedVertices.isMultiple(of: 4), generatedVertices / 2 == triangleCount else { throw EarthUSDZExportError.sourceChanged }
         }
         else if formatVersion != 1 || buildingGroundMeters != nil || incompleteBoxCount != nil
         { throw EarthUSDZExportError.sourceChanged }
@@ -319,6 +333,7 @@ public actor EarthUSDZExporter
         optimization: EarthUSDZOptimizationProfile? = nil,
         identity: EarthCaptureIdentity? = nil,
         buildingSettings settings: EarthUSDZBuildingSettings? = nil,
+        compactGeometry: Bool = false,
         progress: @escaping @Sendable (EarthGLBExportProgress) -> Void = { _ in }
     ) async throws -> EarthUSDZExportPlan
     {
@@ -328,7 +343,8 @@ public actor EarthUSDZExporter
         try options.validate()
         let buildingSettings = settings == .init() ? nil : settings
         try buildingSettings?.validate()
-        guard buildingSettings?.supports(optimization) != false else { throw EarthUSDZExportError.invalidOptions }
+        guard buildingSettings?.supports(optimization) != false,
+              !compactGeometry || optimization?.supportsCompactGeometry(buildingSettings: buildingSettings) == true else { throw EarthUSDZExportError.invalidOptions }
         // Generated surfaces charge the output projection, ramp or palettes below.
         let generated = optimization?.heightfield != nil || optimization?.pointCloud != nil
         let sourceTextures = (options.includeTextures && !generated) || buildingSettings?.textureSize != nil
@@ -493,7 +509,7 @@ public actor EarthUSDZExporter
             issues += EarthGLBExporter.requirementIssues(output, profile: destination)
         }
         let source = EarthUSDZExportSelection(selectedModelCount: count, estimate: estimate, coversEntireSource: snapshot.coversEntireSource && count == snapshot.modelCount, options: options, issues: Array(Set(issues)).sorted(), collection: snapshot, models: models)
-        return EarthUSDZExportPlan(optimization: optimization, buildingSettings: buildingSettings, surface: surface, sheets: sheets, groundFace: groundFace, buildings: buildings, identity: identity, source: source)
+        return EarthUSDZExportPlan(optimization: optimization, buildingSettings: buildingSettings, compactGeometry: compactGeometry, surface: surface, sheets: sheets, groundFace: groundFace, buildings: buildings, identity: identity, source: source)
     }
 
     /// Metadata inspection only. Caller owns file authorization; geometry/images
@@ -571,6 +587,7 @@ public actor EarthUSDZExporter
             var textures: [String: URL] = [:]
             var payloads: [(name: String, url: URL)] = []
             var sourceVertices = 0, sourceTriangles = 0, vertices = 0, triangles = 0
+            var unsharedVertices = 0
             var error: Float = 0
             var attributions = Set<String>()
             for (ordinal, selected) in plan.source.models.enumerated()
@@ -652,10 +669,12 @@ public actor EarthUSDZExporter
                             case let .voxels(grid):
                                 (mesh, material) = try grid.layer(layer)
                         }
-                        let count = try EarthUSDZGeometry.write([mesh], options: plan.options, fileURL: geometry)
+                        unsharedVertices = try EarthCaptureGeometryEstimate.sum(unsharedVertices, mesh.vertices.count)
+                        let stored = plan.compactGeometry ? try EarthUSDZGeometry.compact(mesh, options: plan.options) : mesh
+                        let count = try EarthUSDZGeometry.write([stored], options: plan.options, fileURL: geometry)
                         vertices = try EarthCaptureGeometryEstimate.sum(vertices, count)
                         triangles += mesh.triangleIndices.count / 3
-                        try EarthUSDZShading.write(meshes: [mesh], materials: [material], geometryName: geometry.lastPathComponent, preserveGLBAttributes: true, options: plan.options, optimization: nil, fileURL: appearance, staging: staging, textures: &textures)
+                        try EarthUSDZShading.write(meshes: [stored], materials: [material], geometryName: geometry.lastPathComponent, preserveGLBAttributes: true, options: plan.options, optimization: nil, fileURL: appearance, staging: staging, textures: &textures)
                     }
                     payloads.append((geometry.lastPathComponent, geometry))
                     payloads.append((appearance.lastPathComponent, appearance))
@@ -697,7 +716,8 @@ public actor EarthUSDZExporter
                             {
                                 let members = plan.sheets?[index].tiles.map { $0.box.id - 1 } ?? [index]
                                 let name = individual ? buildings.boxes[index].name(id: index) : "Building Batch \(index + 1)"
-                                meshes.append(try EarthBuildingWireframe.mesh(id: index, name: name, indices: members, boxes: buildings.boxes, style: wireframe))
+                                let frame = try EarthBuildingWireframe.mesh(id: index, name: name, indices: members, boxes: buildings.boxes, style: wireframe)
+                                meshes.append(plan.compactGeometry ? try EarthUSDZGeometry.compact(frame, options: options) : frame)
                             }
                         }
                         else if let sheets = plan.sheets
@@ -735,9 +755,12 @@ public actor EarthUSDZExporter
                 if let bake, !bake.hasSamples
                 { throw EarthUSDZExportError.requirements(["No source colors projected onto the buildings. Choose UV Mapped or Untextured."]) }
                 triangles = (plan.buildingSettings?.wireframe == nil ? buildings.triangleCount : buildings.count * EarthBuildingWireframe.trianglesPerBox) + (plan.groundFace == nil ? 0 : 2)
+                // Each frame quad and the optional ground use four corners for two triangles.
+                if plan.compactGeometry { unsharedVertices = triangles * 2 }
             }
             let version: Int
-            if let field = plan.optimization?.heightfield { version = field.formatVersion }
+            if plan.compactGeometry { version = 16 }
+            else if let field = plan.optimization?.heightfield { version = field.formatVersion }
             else if plan.pointCount != nil { version = 14 }
             else if plan.voxelCount != nil { version = 7 }
             else if let settings = plan.buildingSettings { version = settings.wireframe == nil ? 4 : 6 }
@@ -768,6 +791,7 @@ public actor EarthUSDZExporter
                 incompleteBoxCount: plan.footprintCount == nil ? plan.buildings?.incomplete : nil,
                 lowCoverageFaceCount: plan.buildings == nil ? nil : bake?.lowCoverageFaceCount
             )
+            if plan.compactGeometry { metadata.unsharedVertexCount = unsharedVertices }
             metadata.pointCount = plan.pointCount
             metadata.voxelCount = plan.voxelCount
             if case let .heightfield(field) = plan.surface
@@ -804,7 +828,18 @@ public actor EarthUSDZExporter
             let bytes = try USDZArchiveWriter.write(members, to: packed)
             try Task.checkCancellation()
             try FileManager.default.linkItem(at: packed, to: fileURL)
-            return EarthUSDZExportResult(fileURL: fileURL, byteCount: bytes, sourceVertexCount: sourceVertices, sourceTriangleCount: sourceTriangles, vertexCount: vertices, triangleCount: triangles, textureCount: textures.count, maximumErrorMeters: error, optimization: plan.optimization)
+            return EarthUSDZExportResult(
+                fileURL: fileURL,
+                byteCount: bytes,
+                sourceVertexCount: sourceVertices,
+                sourceTriangleCount: sourceTriangles,
+                vertexCount: vertices,
+                triangleCount: triangles,
+                textureCount: textures.count,
+                compactGeometry: plan.compactGeometry,
+                maximumErrorMeters: error,
+                optimization: plan.optimization
+            )
         }
         catch is CancellationError { throw CancellationError() }
         catch let error as EarthUSDZExportError { throw error }
