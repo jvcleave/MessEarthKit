@@ -24,17 +24,45 @@ public struct EarthHeightfieldSettings: Codable, Equatable, Sendable
         }
     }
 
-    /// An overhead image of the visible capture, independent of vertical scale.
+    /// A color image of the capture, independent of vertical scale.
     public struct Texture: Codable, Equatable, Sendable
     {
+        public enum Projection: String, CaseIterable, Codable, Sendable
+        {
+            /// Use the highest visible surface in each column.
+            case overhead
+            /// Match nearby surfaces at the smoothed sheet elevation before scaling.
+            case surface3D
+        }
+
         public static let sizes = [256, 512, 1024, 2048, 4096]
         public var longEdge: Int
         public var extendNearest: Bool
+        public var projection: Projection
 
-        public init(longEdge: Int = 2048, extendNearest: Bool = true)
+        public init(longEdge: Int = 2048, extendNearest: Bool = true, projection: Projection = .overhead)
         {
             self.longEdge = longEdge
             self.extendNearest = extendNearest
+            self.projection = projection
+        }
+
+        private enum CodingKeys: String, CodingKey { case longEdge, extendNearest, projection }
+
+        public init(from decoder: Decoder) throws
+        {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            longEdge = try values.decode(Int.self, forKey: .longEdge)
+            extendNearest = try values.decode(Bool.self, forKey: .extendNearest)
+            projection = values.contains(.projection) ? try values.decode(Projection.self, forKey: .projection) : .overhead
+        }
+
+        public func encode(to encoder: Encoder) throws
+        {
+            var values = encoder.container(keyedBy: CodingKeys.self)
+            try values.encode(longEdge, forKey: .longEdge)
+            try values.encode(extendNearest, forKey: .extendNearest)
+            if projection != .overhead { try values.encode(projection, forKey: .projection) }
         }
 
         public func dimensions(columns: Int, rows: Int) -> (width: Int, height: Int)
@@ -125,13 +153,15 @@ public struct EarthHeightfieldSettings: Codable, Equatable, Sendable
         }
         if let texture
         {
-            guard solidSRGB == nil, Texture.sizes.contains(texture.longEdge) else { throw EarthUSDZExportError.invalidOptions }
+            guard solidSRGB == nil, Texture.sizes.contains(texture.longEdge),
+                  terraceStepMeters == nil || texture.projection == .overhead else { throw EarthUSDZExportError.invalidOptions }
         }
         guard (0 ... 150).contains(heightPercent), (solidSRGB ?? 0) <= 0xFFFFFF else { throw EarthUSDZExportError.invalidOptions }
     }
 
     var formatVersion: Int
     {
+        if texture?.projection == .surface3D { return 18 }
         if wireframeColors != nil { return 17 }
         if contours?.surfaceColors != nil { return 15 }
         if smoothing != nil { return 13 }

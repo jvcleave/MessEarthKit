@@ -48,6 +48,29 @@ func nativeUSDZTestOptions(_ requested: EarthExportOptions) -> EarthExportOption
     #expect(geometry.starts(with: "PXR-USDC".utf8))
 }
 
+@Test func filledHeightfieldProjectionPreservesOverheadAndVersionsSurfaceSampling() throws
+{
+    let old = Data(#"{"longEdge":512,"extendNearest":false}"#.utf8)
+    let encoder = JSONEncoder(), decoder = JSONDecoder()
+    let texture = try decoder.decode(EarthHeightfieldSettings.Texture.self, from: old)
+    #expect(texture.projection == .overhead)
+    #expect(!String(decoding: try encoder.encode(texture), as: UTF8.self).contains("projection"))
+    var field = EarthHeightfieldSettings(heightPercent: 0, texture: texture)
+    #expect(field.formatVersion == 9)
+    field.smoothing = .medium
+    #expect(field.formatVersion == 13)
+    field.texture?.projection = .surface3D
+    try field.validate()
+    let decoded = try decoder.decode(EarthHeightfieldSettings.self, from: encoder.encode(field))
+    #expect(decoded == field && decoded.formatVersion == 18)
+    #expect(decoded.options.includeTextures && decoded.options.includeTextureCoordinates)
+    #expect(!EarthUSDZOptimizationProfile(heightfield: decoded).supportsCompactGeometry())
+    field.terraceStepMeters = 5
+    #expect(throws: EarthUSDZExportError.invalidOptions) { try field.validate() }
+    field.texture?.projection = .overhead
+    try field.validate()
+}
+
 @Test func sampledWireframeGridHasDistinctStorageAndRequiresGridGeometry() throws
 {
     var grid = EarthHeightfieldSettings(heightPercent: 0, wireframe: .init(sRGB: 0x123456))

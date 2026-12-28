@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- [Textured Heightfield](docs/TECHNICAL_REFERENCE.md#heightfield-usdz)
+  supports 3D surface projection on continuous and smoothed sheets.
+  Version 18 preserves this choice. Overhead remains the default.
+
 - [Wireframe Grid](docs/TECHNICAL_REFERENCE.md#heightfield-usdz) supports
   sampled surface colors, connected gap filling and a fallback color.
   Read and write version 17 USDZ with a texture per grid layer.

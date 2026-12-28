@@ -1030,12 +1030,29 @@ edge can be 256, 512, 1024, 2048 (default) or 4096 pixels. The other
 edge follows the grid aspect ratio. UVs stay fixed as height changes.
 This overhead projection can stretch colors across steep slopes.
 
-Each pixel takes the highest visible source sample across parts, including
+With the default `overhead` projection each pixel takes the highest visible
+source sample across parts, including
 the material tint, vertex colors and base color image. Alpha masking
 can reveal lower samples. Blended materials are unsupported. By default
 the nearest observed color fills unsampled pixels. Set `extendNearest`
 to `false` to leave them light gray. Neither choice creates geometry
 at missing cells. A projection with no visible colors fails explicitly.
+
+For wall colors on slopes, select 3D surface projection on a continuous
+sheet. The generator matches each pixel to a nearby captured triangle
+at the sheet elevation after optional smoothing and before vertical
+scaling. A flattened export retains the same colors. The texture size,
+UVs and missing pixel choices are the same as for overhead projection.
+The search is local, so displaced or missing walls can leave gaps.
+Extending colors can stretch them across those gaps. Terraced sheets
+support overhead projection only.
+
+```swift
+let surface = EarthHeightfieldSettings(
+    spacing: .eight,
+    texture: .init(longEdge: 1024, projection: .surface3D),
+    smoothing: .light)
+```
 
 For an open Wireframe Grid, choose the line width in centimeters and a
 packed sRGB color. The defaults are 25 cm and white.
@@ -1148,7 +1165,10 @@ Lines use version 15 with or without smoothing and record
 Sampled Wireframe Grid uses version 17 with or without smoothing. It
 records `optimization.heightfield.wireframeColors.extendNearest` and
 retains `heightfieldWireNodeCount`. Neither sampled line style supports
-Compact geometry.
+Compact geometry. Version 18 identifies a filled sheet with
+`optimization.heightfield.texture.projection` set to `surface3D`, with
+or without smoothing. Omitting that key selects overhead projection
+and retains the existing version.
 Other Standard appearances without smoothing keep versions 8–12.
 All store the source identity, credits and
 delivered counts. The zero optimization error field does
