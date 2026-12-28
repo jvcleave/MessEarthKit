@@ -1,4 +1,5 @@
 import Foundation
+public import MessEarthAssetKit
 import simd
 
 public struct EarthGeographicOrigin: Codable, Equatable, Sendable
@@ -27,6 +28,11 @@ public struct EarthGeographicOrigin: Codable, Equatable, Sendable
     {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         try self.init(latitude: values.decode(Double.self, forKey: .latitude), longitude: values.decode(Double.self, forKey: .longitude), ellipsoidHeight: values.decode(Double.self, forKey: .ellipsoidHeight))
+    }
+
+    public var pathOrigin: EarthExportPathCollection.Origin
+    {
+        .init(latitude: latitude, longitude: longitude, ellipsoidHeight: ellipsoidHeight)
     }
 
     /// WGS84 Earth-centered coordinates to local East / Up / South, in meters.

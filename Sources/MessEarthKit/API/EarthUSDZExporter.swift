@@ -1,4 +1,5 @@
 import Foundation
+public import MessEarthAssetKit
 import MessUSDZArchiveKit
 
 public struct EarthUSDZExportPlan: Sendable
@@ -567,7 +568,14 @@ public actor EarthUSDZExporter
               current.state == plan.source.collection.state,
               current.coversEntireSource == plan.source.collection.coversEntireSource
         else { throw EarthUSDZExportError.sourceChanged }
-        let pathLayer = try paths.map { try EarthUSDZPathLayer($0, plan: plan) }
+        let pathLayer = try paths.map
+        { collection in
+            guard plan.optimization == nil, plan.coversEntireSource, current.state == .ready,
+                  let request = plan.identity?.request else { throw EarthExportPathCollection.Issue.unsupported }
+            guard collection.assetReference == current.sourceIdentifier, collection.geographicOrigin == current.geographicOrigin.pathOrigin
+            else { throw EarthExportPathCollection.Issue.invalid }
+            return try EarthUSDZPathLayer(collection, widthMeters: request.widthMeters, depthMeters: request.depthMeters, rotationDegrees: request.rotationDegrees)
+        }
         let staging = fileURL.deletingLastPathComponent().appendingPathComponent(".earth-usdz-" + UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: staging) }
         do

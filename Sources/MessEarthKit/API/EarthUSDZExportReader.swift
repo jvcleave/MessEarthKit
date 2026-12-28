@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+public import MessEarthAssetKit
 import ModelIO
 import simd
 
@@ -49,7 +50,8 @@ public actor EarthUSDZExportReader
             guard root == expectedRoot else { throw EarthUSDZArchiveReader.invalid() }
             var appearances: [Int: EarthUSDZAppearanceReader] = [:]
             var admittedNames: Set<String> = ["scene.usda"]
-            let paths = try EarthUSDZPathLayer.read(archive, metadata: metadata)
+            let layer = try metadata.paths.map { try archive.data($0.name, maximumBytes: $0.byteCount) }
+            let paths = try EarthUSDZPathLayer.read(metadata: data, layer: layer)
             if paths != nil { admittedNames.insert(EarthUSDZPathLayer.name) }
             var texturePaths = Set<String>()
             var lastGroup = 0

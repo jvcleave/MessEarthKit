@@ -1,4 +1,5 @@
 import Foundation
+import MessEarthAssetKit
 @testable import MessEarthKit
 import MessUSDZArchiveKit
 import Testing
@@ -17,7 +18,7 @@ struct EarthUSDZPathTests
         let plan = try await exporter.preflight(collection: collection, destination: profile, options: .minimal, identity: identity)
         let top = try #require(plan.sourceMaximumY)
         let points = (0 ..< 60000).map { SIMD3(Double($0) / 60000, Double(top) + 30, -2.5) }
-        let paths = EarthExportPathCollection(assetReference: collection.sourceIdentifier, geographicOrigin: raw.request.center, paths: [
+        let paths = EarthExportPathCollection(assetReference: collection.sourceIdentifier, geographicOrigin: raw.request.center.pathOrigin, paths: [
             .init(id: UUID(), name: "Riverside 西", positions: points),
             .init(id: UUID(), name: "Return", positions: [points[1], points[0]]),
         ])
@@ -60,7 +61,7 @@ struct EarthUSDZPathTests
             await #expect(throws: EarthExportPathCollection.Issue.unsupported)
             { try await exporter.export(plan: unsupported, fileURL: target, paths: paths) }
         }
-        let other = EarthExportPathCollection(assetReference: String(repeating: "f", count: 64), geographicOrigin: raw.request.center, paths: paths.paths)
+        let other = EarthExportPathCollection(assetReference: String(repeating: "f", count: 64), geographicOrigin: raw.request.center.pathOrigin, paths: paths.paths)
         await #expect(throws: EarthExportPathCollection.Issue.invalid)
         { try await exporter.export(plan: plan, fileURL: target, paths: other) }
         #expect(!FileManager.default.fileExists(atPath: target.path))
@@ -81,7 +82,7 @@ struct EarthUSDZPathTests
         {
             .init(
                 assetReference: collection.sourceIdentifier,
-                geographicOrigin: request.center,
+                geographicOrigin: request.center.pathOrigin,
                 paths: [.init(id: UUID(), name: "Hill", positions: [[0, 12, 0], bend, [2, 12, 0]])]
             )
         }

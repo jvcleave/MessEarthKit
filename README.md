@@ -47,7 +47,7 @@ Link the library in your target’s dependencies.
 ```
 
 Use an exact version or Git revision when you need a fixed integration.
-The main branch uses [MessEarthAssetKit 3abe56f](https://github.com/jvcleave/MessEarthAssetKit/tree/3abe56fdb4b9239d09d1ff5a8bbfef84116a7e75)
+The main branch uses [MessEarthAssetKit 98f6ba9](https://github.com/jvcleave/MessEarthAssetKit/tree/98f6ba9b163767926b55bbffef454933f22c7d5b)
 for `.messearth` and `.messearthcompact` export. To read a delivered asset independently, use
 [the standalone library](https://github.com/jvcleave/MessEarthAssetKit#installation).
 SwiftPM resolves [MessGLBKit](https://github.com/jvcleave/MessGLBKit), which

@@ -10,7 +10,7 @@ let package = Package(
         .executable(name: "MessEarthKitIntegrationProbe", targets: ["MessEarthKitIntegrationProbe"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/jvcleave/MessEarthAssetKit.git", revision: "3abe56fdb4b9239d09d1ff5a8bbfef84116a7e75"),
+        .package(url: "https://github.com/jvcleave/MessEarthAssetKit.git", revision: "98f6ba9b163767926b55bbffef454933f22c7d5b"),
         .package(url: "https://github.com/jvcleave/MessGLBKit.git", exact: "0.2.0"),
         .package(url: "https://github.com/jvcleave/MessUSDZArchiveKit.git", exact: "0.1.0"),
     ],

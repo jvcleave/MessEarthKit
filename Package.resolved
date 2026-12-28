@@ -1,12 +1,12 @@
 {
-  "originHash" : "146cb9c28af15f470619c9706e2ed22ea62f514f8ad06d68f5bc1232844aaf11",
+  "originHash" : "be27ce685fce675bcb03f6efc0a57618a312ba2721e992717d6dc4131cf46af8",
   "pins" : [
     {
       "identity" : "messearthassetkit",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/jvcleave/MessEarthAssetKit.git",
       "state" : {
-        "revision" : "3abe56fdb4b9239d09d1ff5a8bbfef84116a7e75"
+        "revision" : "98f6ba9b163767926b55bbffef454933f22c7d5b"
       }
     },
     {
