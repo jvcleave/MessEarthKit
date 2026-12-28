@@ -1047,8 +1047,8 @@ let grid = EarthHeightfieldSettings(
 ```
 
 Each complete cell contributes its four perimeter edges. Adjacent cells
-share a single run. The grid has open centers, no diagonal beams, no UVs
-and no textures. The lit, opaque beams meet at square joints. The width
+share a single run. The grid has open centers and no diagonal beams.
+Solid grids omit UVs and textures. The lit, opaque beams meet at square joints. The width
 (5–200 cm) is measured from above and the same thickness is applied
 vertically. On steep slopes the perpendicular thickness is smaller.
 The outer beams project half a width beyond the outer grid nodes.
@@ -1058,6 +1058,22 @@ edge replaces two joint faces with four beam faces. The SDK stores
 connections and positions in memory and generates meshes in layers of
 up to 16,384 joints. A run crossing a layer boundary belongs to its
 west or north joint. Choose wider spacing to reduce file size.
+
+For colors sampled along the rows and columns, supply `wireframeColors`
+alongside `wireframe`. Use the field's `options` when calling preflight.
+
+```swift
+let sampledGrid = EarthHeightfieldSettings(
+    spacing: .eight, heightPercent: 100,
+    wireframe: .init(widthCentimeters: 75, sRGB: 0xC6C6C6),
+    wireframeColors: .init(extendNearest: true))
+```
+
+Each beam uses eight samples including the shared ends. Colors follow
+the smoothed grid before vertical scaling. Extension fills missing samples
+along connected grid edges. The wireframe sRGB color fills disconnected
+areas with no samples, or all gaps if extension is off. Each layer uses
+UVs and a lit 512 × 512 PNG (1 MiB decoded). Triangle counts stay the same.
 
 Contour Lines follow horizontal slices of the filled heightfield. Choose
 an interval of 1, 2, 5, 10 (default), 20 or 50 meters. Line width and color
@@ -1129,6 +1145,10 @@ under `optimization.heightfield.contours` and the total segment count in
 and retains the selected appearance's settings and counts. Sampled Contour
 Lines use version 15 with or without smoothing and record
 `optimization.heightfield.contours.surfaceColors.extendNearest`.
+Sampled Wireframe Grid uses version 17 with or without smoothing. It
+records `optimization.heightfield.wireframeColors.extendNearest` and
+retains `heightfieldWireNodeCount`. Neither sampled line style supports
+Compact geometry.
 Other Standard appearances without smoothing keep versions 8–12.
 All store the source identity, credits and
 delivered counts. The zero optimization error field does

@@ -125,7 +125,7 @@ public actor EarthUSDZExportReader
                     }
                     if let field = metadata.optimization?.heightfield
                     {
-                        let color = field.contours?.surfaceColors == nil ? field.lines?.sRGB ?? field.solidSRGB ?? 0xFFFFFF : 0xFFFFFF
+                        let color = field.lineColors == nil ? field.lines?.sRGB ?? field.solidSRGB ?? 0xFFFFFF : 0xFFFFFF
                         guard surface.material.baseColor == EarthUSDZBuildingSettings.linearColor(color)
                         else { throw EarthUSDZArchiveReader.invalid() }
                     }
@@ -183,6 +183,10 @@ public actor EarthUSDZExportReader
                 if metadata.pointCount != nil
                 {
                     guard type == "public.png", width == EarthGeneratedFormat.paletteSide, height == EarthGeneratedFormat.paletteSide else { throw EarthUSDZArchiveReader.invalid() }
+                }
+                if metadata.optimization?.heightfield?.wireframeColors != nil
+                {
+                    guard type == "public.png", width == EarthGeneratedFormat.gridPaletteSide, height == EarthGeneratedFormat.gridPaletteSide else { throw EarthUSDZArchiveReader.invalid() }
                 }
                 if metadata.optimization?.heightfield?.contours?.surfaceColors != nil
                 {

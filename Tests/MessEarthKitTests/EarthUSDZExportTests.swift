@@ -48,6 +48,27 @@ func nativeUSDZTestOptions(_ requested: EarthExportOptions) -> EarthExportOption
     #expect(geometry.starts(with: "PXR-USDC".utf8))
 }
 
+@Test func sampledWireframeGridHasDistinctStorageAndRequiresGridGeometry() throws
+{
+    var grid = EarthHeightfieldSettings(heightPercent: 0, wireframe: .init(sRGB: 0x123456))
+    let encoder = JSONEncoder(), decoder = JSONDecoder()
+    let original = try encoder.encode(grid)
+    #expect(!String(decoding: original, as: UTF8.self).contains("wireframeColors"))
+    #expect(try decoder.decode(EarthHeightfieldSettings.self, from: original).formatVersion == 10)
+    #expect(!grid.options.includeTextures && !grid.options.includeTextureCoordinates)
+    grid.wireframeColors = .init(extendNearest: false)
+    grid.smoothing = .medium
+    try grid.validate()
+    let decoded = try decoder.decode(EarthHeightfieldSettings.self, from: encoder.encode(grid))
+    #expect(decoded == grid && decoded.formatVersion == 17)
+    #expect(decoded.options.includeTextures && decoded.options.includeTextureCoordinates)
+    #expect(!EarthUSDZOptimizationProfile(heightfield: decoded).supportsCompactGeometry())
+    grid.wireframe = nil
+    #expect(throws: EarthUSDZExportError.invalidOptions) { try grid.validate() }
+    grid.contours = .init()
+    #expect(throws: EarthUSDZExportError.invalidOptions) { try grid.validate() }
+}
+
 @Test func generatedExportsRequireGeometryWithoutWritingASubstitute() async throws
 {
     let parent = try preparationParent()

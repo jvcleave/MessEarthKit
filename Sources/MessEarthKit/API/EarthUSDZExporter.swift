@@ -246,7 +246,7 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
             else if let nodes = heightfieldWireNodeCount
             {
                 // Every joint belongs to at least one complete quad, so its degree is 2...4.
-                guard nodes >= 4, nodes <= capacity, (nodes - 1) / EarthGeneratedFormat.batch < (Int(UInt16.max) - 2) / 2,
+                guard nodes >= 4, nodes <= capacity, (nodes - 1) / EarthGeneratedFormat.batch < (Int(UInt16.max) - 2) / (options.includeTextures ? 3 : 2),
                       vertexCount.isMultiple(of: 4), vertexCount / 2 == triangleCount, triangleCount.isMultiple(of: 4)
                 else { throw EarthUSDZExportError.sourceChanged }
                 let edges = triangleCount / 4 - nodes * 3
@@ -442,7 +442,7 @@ public actor EarthUSDZExporter
                             excess = "Too many voxel layers for USDZ. Choose larger voxels."
                         case .heightfield:
                             guard let field = optimization?.heightfield else { throw EarthUSDZExportError.sourceChanged }
-                            images = field.contours?.surfaceColors != nil ? result.layerCount : (options.includeTextures ? 1 : 0)
+                            images = field.lineColors != nil ? result.layerCount : (options.includeTextures ? 1 : 0)
                             excess = "Choose a coarser grid, larger step height or larger contour interval for this many Heightfield layers."
                     }
                     guard (1 ..< Int(UInt16.max)).contains(result.layerCount), 1 + result.layerCount * 2 + images < Int(UInt16.max)

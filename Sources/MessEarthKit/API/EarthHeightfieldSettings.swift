@@ -85,15 +85,21 @@ public struct EarthHeightfieldSettings: Codable, Equatable, Sendable
     public var texture: Texture?
     /// Joined rows and columns. Width is measured in plan and thickness vertically.
     public var wireframe: EarthUSDZWireframeSettings?
+    /// Optional surface samples on grid beams. The wireframe sRGB color
+    /// becomes the fallback when a sample is missing.
+    public var wireframeColors: SurfaceColors?
     public var contours: Contours?
 
-    public init(spacing: Spacing = .eight, heightPercent: Int = 100, solidSRGB: UInt32? = nil, texture: Texture? = nil, wireframe: EarthUSDZWireframeSettings? = nil, contours: Contours? = nil, terraceStepMeters: Int? = nil, smoothing: Smoothing? = nil)
+    public var lineColors: SurfaceColors? { wireframeColors ?? contours?.surfaceColors }
+
+    public init(spacing: Spacing = .eight, heightPercent: Int = 100, solidSRGB: UInt32? = nil, texture: Texture? = nil, wireframe: EarthUSDZWireframeSettings? = nil, wireframeColors: SurfaceColors? = nil, contours: Contours? = nil, terraceStepMeters: Int? = nil, smoothing: Smoothing? = nil)
     {
         self.spacing = spacing
         self.heightPercent = heightPercent
         self.solidSRGB = solidSRGB
         self.texture = texture
         self.wireframe = wireframe
+        self.wireframeColors = wireframeColors
         self.contours = contours
         self.terraceStepMeters = terraceStepMeters
         self.smoothing = smoothing
@@ -101,6 +107,7 @@ public struct EarthHeightfieldSettings: Codable, Equatable, Sendable
 
     public func validate() throws
     {
+        guard wireframeColors == nil || wireframe != nil else { throw EarthUSDZExportError.invalidOptions }
         if let terraceStepMeters
         {
             guard lines == nil, Self.terraceSteps.contains(terraceStepMeters) else { throw EarthUSDZExportError.invalidOptions }
@@ -125,6 +132,7 @@ public struct EarthHeightfieldSettings: Codable, Equatable, Sendable
 
     var formatVersion: Int
     {
+        if wireframeColors != nil { return 17 }
         if contours?.surfaceColors != nil { return 15 }
         if smoothing != nil { return 13 }
         if terraceStepMeters != nil { return 12 }
@@ -137,7 +145,7 @@ public struct EarthHeightfieldSettings: Codable, Equatable, Sendable
 
     public var options: EarthExportOptions
     {
-        let mapped = contours?.surfaceColors != nil || (solidSRGB == nil && lines == nil)
+        let mapped = lineColors != nil || (solidSRGB == nil && lines == nil)
         return EarthExportOptions(includeVertexColors: false, includeTextureCoordinates: mapped, includeTextures: mapped)
     }
 }

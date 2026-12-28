@@ -10,6 +10,7 @@ enum EarthGeneratedFormat
     static let frameTriangles = 144
     static let paletteSide = 128
     static let batch = paletteSide * paletteSide
+    static let gridPaletteSide = 512
     static let contourWidth = paletteSide * 2
     static let terraceVertices = 1048576
 

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- [Wireframe Grid](docs/TECHNICAL_REFERENCE.md#heightfield-usdz) supports
+  sampled surface colors, connected gap filling and a fallback color.
+  Read and write version 17 USDZ with a texture per grid layer.
+
 - [Compact generated geometry](docs/TECHNICAL_REFERENCE.md#compact-generated-geometry)
   shares vertices in terraced heightfields, solid contour lines, solid voxels
   and wireframe buildings. USDZ readers can reopen version 16 deliveries.
