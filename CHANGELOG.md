@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Complete original mesh exports can include [named paths in USDZ](docs/TECHNICAL_REFERENCE.md#named-paths-in-usdz).
+  The reader verifies the path layer and exposes the collection alongside
+  the capture. Files without paths retain their existing member layout.
+
 - [Textured Heightfield](docs/TECHNICAL_REFERENCE.md#heightfield-usdz)
   supports 3D surface projection on continuous and smoothed sheets.
   Version 18 preserves this choice. Overhead remains the default.

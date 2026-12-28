@@ -18,7 +18,9 @@ public actor EarthUSDZExportReader
         try delivery(fileURL: fileURL).capture
     }
 
-    func delivery(fileURL: URL) throws -> (capture: EarthCapture, metadata: EarthUSDZExportMetadata)
+    /// Validates the complete archive, including any declared path resource,
+    /// before exposing either the imported geometry or the route coordinates.
+    public func delivery(fileURL: URL) throws -> (capture: EarthCapture, metadata: EarthUSDZExportMetadata, paths: EarthExportPathCollection?)
     {
         do
         {
@@ -47,6 +49,8 @@ public actor EarthUSDZExportReader
             guard root == expectedRoot else { throw EarthUSDZArchiveReader.invalid() }
             var appearances: [Int: EarthUSDZAppearanceReader] = [:]
             var admittedNames: Set<String> = ["scene.usda"]
+            let paths = try EarthUSDZPathLayer.read(archive, metadata: metadata)
+            if paths != nil { admittedNames.insert(EarthUSDZPathLayer.name) }
             var texturePaths = Set<String>()
             var lastGroup = 0
             for model in metadata.layerIDs
@@ -362,7 +366,7 @@ public actor EarthUSDZExportReader
                     omittedDegenerateTriangleCount: 0,
                     identity: metadata.captureIdentity
                 )
-                return (capture, metadata)
+                return (capture, metadata, paths)
             }
         }
         catch is CancellationError { throw CancellationError() }

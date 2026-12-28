@@ -56,7 +56,7 @@ public actor EarthBuildingDelivery
             maximumDecodedTextureBytes: 1024 * 1024 * 1024,
             maximumNodes: 100000
         )
-        let (capture, metadata) = try await EarthUSDZExportReader(limits: limits).delivery(fileURL: source)
+        let (capture, metadata, _) = try await EarthUSDZExportReader(limits: limits).delivery(fileURL: source)
         guard metadata.buildingSettings == nil, let profile = metadata.optimization, profile.usesBuildingBoxes, profile.buildingCoverage?.usesMask == false
         else { throw EarthImportError.unsupportedContent("Choose Building Boxes or Stepped Buildings baked with Light Gray or Extend Nearest Pixel.") }
         let regions = try EarthBuildingPacking.regions(capture, stepped: profile.usesSteppedBuildings)

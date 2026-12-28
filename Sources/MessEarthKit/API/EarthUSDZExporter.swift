@@ -14,6 +14,8 @@ public struct EarthUSDZExportPlan: Sendable
     public var footprintCount: Int? { optimization?.usesExtrudedFootprints == true ? buildings?.count : nil }
     public let buildingSettings: EarthUSDZBuildingSettings?
     public let compactGeometry: Bool
+    /// Maximum local Y across the models decoded during preflight.
+    public let sourceMaximumY: Float?
     public var pointCount: Int?
     {
         if case let .points(count) = surface?.kind { return count }
@@ -55,6 +57,7 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
     public let geographicOrigin: EarthGeographicOrigin
     public let captureIdentity: EarthCaptureIdentity?
     public let sourceProfile: EarthPreparationProfile
+    public internal(set) var paths: EarthUSDZPathDescriptor?
     /// Export budget recorded by the delivered combined GLB, when it is the source.
     public let glbDestinationProfile: EarthPreparationProfile?
     public let selectedModels: [Int]
@@ -150,6 +153,13 @@ public struct EarthUSDZExportMetadata: Codable, Sendable
 
     func validate() throws
     {
+        if paths != nil
+        {
+            guard formatVersion == 1, optimization == nil, captureIdentity != nil,
+                  glbDestinationProfile == nil, preparationComplete, coversEntireSource,
+                  maximumErrorMeters == 0, sourceTriangleCount == triangleCount
+            else { throw EarthUSDZExportError.sourceChanged }
+        }
         guard (formatVersion == 16) == compactGeometry else { throw EarthUSDZExportError.sourceChanged }
         let generatedVertices = unsharedVertexCount ?? vertexCount
         if compactGeometry
@@ -381,6 +391,7 @@ public actor EarthUSDZExporter
             if issues.isEmpty { sampler = try geometry.sampler(request: identity.request, profile: optimization) }
         }
         var models: [EarthGLBExportModel] = []
+        var sourceMaximumY: Float?
         if issues.isEmpty
         {
             var offset = 0
@@ -392,6 +403,9 @@ public actor EarthUSDZExporter
                 for model in page where selection.includes(model.id)
                 {
                     let capture = try await snapshot.importModel(id: model.id)
+                    let top = capture.bounds.maximum.y
+                    guard top.isFinite else { throw EarthUSDZExportError.sourceChanged }
+                    sourceMaximumY = max(sourceMaximumY ?? top, top)
                     if let sampler
                     {
                         for mesh in capture.meshes
@@ -501,7 +515,7 @@ public actor EarthUSDZExporter
             issues += EarthGLBExporter.requirementIssues(output, profile: destination)
         }
         let source = EarthUSDZExportSelection(selectedModelCount: count, estimate: estimate, coversEntireSource: snapshot.coversEntireSource && count == snapshot.modelCount, options: options, issues: Array(Set(issues)).sorted(), collection: snapshot, models: models)
-        return EarthUSDZExportPlan(optimization: optimization, buildingSettings: buildingSettings, compactGeometry: compactGeometry, surface: surface, sheets: sheets, groundFace: groundFace, buildings: buildings, identity: identity, source: source)
+        return EarthUSDZExportPlan(optimization: optimization, buildingSettings: buildingSettings, compactGeometry: compactGeometry, sourceMaximumY: sourceMaximumY, surface: surface, sheets: sheets, groundFace: groundFace, buildings: buildings, identity: identity, source: source)
     }
 
     /// Metadata inspection only. Caller owns file authorization; geometry/images
@@ -525,6 +539,7 @@ public actor EarthUSDZExporter
     public func export(
         plan: EarthUSDZExportPlan,
         fileURL: URL,
+        paths: EarthExportPathCollection? = nil,
         progress: @escaping @Sendable (EarthGLBExportProgress) -> Void = { _ in }
     ) async throws -> EarthUSDZExportResult
     {
@@ -546,11 +561,13 @@ public actor EarthUSDZExporter
         }
         let current = try await EarthPreparedCollection.open(directoryURL: plan.source.collection.directoryURL)
         guard current.sourceIdentifier == plan.source.collection.sourceIdentifier,
+              current.geographicOrigin == plan.source.collection.geographicOrigin,
               current.profile == plan.source.collection.profile,
               current.modelCount == plan.source.collection.modelCount,
               current.state == plan.source.collection.state,
               current.coversEntireSource == plan.source.collection.coversEntireSource
         else { throw EarthUSDZExportError.sourceChanged }
+        let pathLayer = try paths.map { try EarthUSDZPathLayer($0, plan: plan) }
         let staging = fileURL.deletingLastPathComponent().appendingPathComponent(".earth-usdz-" + UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: staging) }
         do
@@ -782,6 +799,14 @@ public actor EarthUSDZExporter
             metadata.buildingBatches = plan.sheets?.map
             { sheet in
                 sheet.tiles.map { EarthUSDZBoxReference(box: $0.box.id, group: $0.box.group) }
+            }
+            if let pathLayer
+            {
+                try Task.checkCancellation()
+                let member = staging.appendingPathComponent(pathLayer.descriptor.name)
+                try pathLayer.bytes.write(to: member, options: .withoutOverwriting)
+                payloads.append((pathLayer.descriptor.name, member))
+                metadata.paths = pathLayer.descriptor
             }
             try metadata.validate()
             let info = try JSONEncoder().encode(metadata)

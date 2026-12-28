@@ -210,7 +210,7 @@ This SDK API writes a `.messearth` package or a set of spatial
 areas from a ready prepared collection. For multi-level geographic delivery,
 see [v3 and v4 city profiles](#export-a-complete-city-from-one-capture).
 
-Each exported package includes a [thumbnail and metadata](https://github.com/jvcleave/MessEarthAssetKit/blob/1.2.0/docs/FORMAT.md#optional-preview).
+Each exported package includes a [thumbnail and metadata](https://github.com/jvcleave/MessEarthAssetKit/blob/3abe56fdb4b9239d09d1ff5a8bbfef84116a7e75/docs/FORMAT.md#optional-preview).
 The exporter draws the verified overview pages in sequence into a 512 × 320
 image and writes both files before publishing the package. The preview uses
 nearest texel sampling at the overview resolution. Preflight byte counts
@@ -242,7 +242,7 @@ catalog in the plan. Inspect `regionCount`, `overviewByteCount` (pages only),
 `outputByteCount` and `manifestSHA256` before export. The single-package
 profile requires each model to fit one page. Its source bytes and packed
 detail estimate must each fit 128 MiB. The encoded detail, combined overview
-and manifest face additional [format limits](https://github.com/jvcleave/MessEarthAssetKit/blob/1.2.0/docs/FORMAT.md).
+and manifest face additional [format limits](https://github.com/jvcleave/MessEarthAssetKit/blob/3abe56fdb4b9239d09d1ff5a8bbfef84116a7e75/docs/FORMAT.md).
 Smaller preparation units may be necessary. Peak memory during import,
 optimization or texture decoding can exceed these file size limits.
 
@@ -253,9 +253,9 @@ the directory with an exclusive rename. Cancellation before publication
 discards staging. Existing destinations are never replaced. Failures propagate
 as SDK, codec export (`EarthAssetExportError`) or file errors.
 
-The standalone [MessEarthAssetKit package](https://github.com/jvcleave/MessEarthAssetKit/blob/1.2.0/README.md)
+The standalone [MessEarthAssetKit package](https://github.com/jvcleave/MessEarthAssetKit/blob/3abe56fdb4b9239d09d1ff5a8bbfef84116a7e75/README.md)
 documents the byte layout, bounded reading and reference fixture. The SDK and
-its export tests depend on the same 1.2.0 library product.
+its export tests depend on the same revision of the library.
 
 #### Export spatial areas
 
@@ -365,7 +365,7 @@ Each of its 4 by 4 finer cells must be present. Selection includes every
 stacked tile across model boundaries. The exporter rejects unsupported
 layouts or an empty selected tile before publication.
 
-The [version 2 package](https://github.com/jvcleave/MessEarthAssetKit/blob/1.2.0/docs/FORMAT.md#overview-and-detail)
+The [version 2 package](https://github.com/jvcleave/MessEarthAssetKit/blob/3abe56fdb4b9239d09d1ff5a8bbfef84116a7e75/docs/FORMAT.md#overview-and-detail)
 keeps a complete distant view. One region pairs the reduced base column
 with the compacted native detail. The native triangles keep their positions
 and textures. A short vertical skirt along exposed outward edges reduces
@@ -431,7 +431,7 @@ can keep many more triangles than the target. Native pages retain the
 spatial writer's exact vertex compaction, indices, UVs and decoded pixels.
 The standard v3 budget allows 4,096 regions, 8,192 source draws, 320 MiB
 of overview pages, 96 detail packs and a 4 MiB manifest. See the
-[city reader contract](https://github.com/jvcleave/MessEarthAssetKit/blob/1.2.0/docs/FORMAT.md#city-packs)
+[city reader contract](https://github.com/jvcleave/MessEarthAssetKit/blob/3abe56fdb4b9239d09d1ff5a8bbfef84116a7e75/docs/FORMAT.md#city-packs)
 for byte limits, packing order and random access.
 
 #### Large cities and v4
@@ -535,7 +535,7 @@ A smaller stored package does not guarantee a smaller decoded page.
 
 The opt-in `EarthAssetExporter.exportCompactCity` workflow writes one
 `.messearthcompact` directory from a ready preparation. It uses the
-[Compact format](https://github.com/jvcleave/MessEarthAssetKit/blob/1.2.0/docs/FORMAT.md#mess-earth-compact-v1)
+[Compact format](https://github.com/jvcleave/MessEarthAssetKit/blob/3abe56fdb4b9239d09d1ff5a8bbfef84116a7e75/docs/FORMAT.md#mess-earth-compact-v1)
 from MessEarthAssetKit 1.2.0.
 
 ```sh
@@ -652,6 +652,74 @@ omit the vertex color attribute on readback even when the USD layer contains
 `primvars:displayColor`. A request that includes vertex colors then fails
 validation with a storage error. Use GLB when those colors are needed and
 USDZ validation fails. The SDK validates the channels requested by its caller.
+
+### Named paths in USDZ
+
+A complete, original mesh export can carry an ordered collection of named
+routes. Provide a capture identity during preflight and supply local coordinates
+in the prepared frame. For example, given two in-bounds points and a saved ID,
+the following places the path 30 meters above the highest prepared vertex.
+
+```swift
+let exporter = EarthUSDZExporter()
+let plan = try await exporter.preflight(
+    collection: prepared, destination: profile, options: .minimal, identity: identity
+)
+if plan.canExport, let top = plan.sourceMaximumY {
+    let height = Double(top) + 30
+    let paths = EarthExportPathCollection(
+        assetReference: prepared.sourceIdentifier, geographicOrigin: prepared.geographicOrigin,
+        paths: [.init(id: savedID, name: "East", positions: [[0, height, 0], [2, height, 0]])]
+    )
+    let output = try await exporter.export(plan: plan, fileURL: newUSDZFileURL, paths: paths)
+    let delivery = try await EarthUSDZExportReader().delivery(fileURL: output.fileURL)
+    // delivery.capture, delivery.metadata and delivery.paths describe the same file.
+}
+```
+
+The writer and strict reader check each horizontal position against the
+request's rotated rectangle. Optimized, generated, partial and converted
+deliveries cannot declare paths. Omitting the collection preserves the old
+member set. Earlier strict readers reject a path-bearing archive.
+
+The optional `paths` descriptor in version 1 `messEarthKitExport` contains
+only `name` (`paths.usda`), `byteCount` and lowercase `sha256`. The size and
+digest cover the entire stored layer. Its exact UTF-8 text uses LF lines
+and a final LF. Replace `BASE64` with one canonical Base64 string.
+
+```text
+#usda 1.0
+(
+ customLayerData = {
+  string messEarthPaths = "BASE64"
+ }
+)
+```
+
+This layer defines no prim and has no composition arc. Its decoded payload
+is at most 8 MiB of UTF-8 JSON, with at most 100,000 positions in total.
+It counts toward archive admission separately from the 1 MiB root metadata
+budget. The [collection codec](../Sources/MessEarthKit/API/EarthExportPathCollection.swift)
+accepts only these fields.
+
+| Field | V1 value |
+| --- | --- |
+| `formatVersion` | Integer 1 |
+| `assetReference` | Lowercase source SHA-256 equal to `sourceIdentifier` |
+| `geographicOrigin` | Matching WGS84 `latitude`, `longitude` and `ellipsoidHeight` |
+| `pathToAsset` | Identity matrix as 16 column-major numbers |
+| `paths` | Nonempty array of objects with `id`, `name` and `positions` |
+
+Each path has a unique UUID, a trimmed nonempty name of at most 512 UTF-8
+bytes without control characters, and at least two finite XYZ triples with
+positive total length. Names are unique after lowercasing. Coordinates are
+Double meters with east along +X, up along +Y and north along −Z. Y already
+includes altitude. No camera, playback or route-planning state is stored.
+
+`metadata(fileURL:)` checks only the root and its descriptor. Both
+`read(fileURL:)` and `delivery(fileURL:)` verify the declared bytes, frame
+and geometry. A missing, extra, malformed or mismatched layer fails the
+whole read. Use `delivery` to access the validated paths.
 
 ### Compact generated geometry
 
